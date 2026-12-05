@@ -14,7 +14,9 @@ ApplicationWindow {
     title: qsTr("Meo Settings")
     // Solid by default; a thin tint over KWin's blur when the user enables
     // Frosted blur (Appearance settings / SurfaceBlur in meo-shellrc).
-    color: MeoTheme.windowBackground
+    // Keep the page visibly tonal; grouped rows and cards supply their own
+    // surfaces one step above this background.
+    color: MeoTheme.surfaceContainerLow
 
     AppWindowBlur { window: root }
 
