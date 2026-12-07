@@ -280,10 +280,66 @@ Item {
 
                 MeoExposedDropdown {
                     width: parent.width; label: qsTr("Appearance mode")
-                    model: [qsTr("Light"), qsTr("Dark")]
-                    text: MeoTheme.isDarkMode ? model[1] : model[0]
+                    model: [qsTr("Light"), qsTr("Dark"), qsTr("Auto")]
+                    text: AppearanceBackend.autoMode
+                          ? model[2]
+                          : (MeoTheme.isDarkMode ? model[1] : model[0])
                     enabled: AppearanceBackend.available && !AppearanceBackend.busy
-                    onSelected: (index, value) => AppearanceBackend.applyMode(index === 1 ? "dark" : "light")
+                    onSelected: (index, value) => {
+                        if (index === 2) {
+                            AppearanceBackend.setAutoTheme(
+                                true,
+                                AppearanceBackend.autoSchedule,
+                                AppearanceBackend.darkStartTime,
+                                AppearanceBackend.lightStartTime)
+                        } else {
+                            AppearanceBackend.applyMode(index === 1 ? "dark" : "light")
+                        }
+                    }
+                }
+
+                MeoExposedDropdown {
+                    width: parent.width
+                    visible: AppearanceBackend.autoMode
+                    label: qsTr("Auto-switch schedule")
+                    model: [qsTr("Sunset to sunrise"), qsTr("Custom schedule")]
+                    text: AppearanceBackend.autoSchedule === "custom" ? model[1] : model[0]
+                    enabled: AppearanceBackend.available && !AppearanceBackend.busy
+                    onSelected: (index, value) => AppearanceBackend.setAutoTheme(
+                        true,
+                        index === 1 ? "custom" : "sunset",
+                        darkStartField.text,
+                        lightStartField.text)
+                }
+
+                Flow {
+                    width: parent.width
+                    visible: AppearanceBackend.autoMode && AppearanceBackend.autoSchedule === "custom"
+                    spacing: MeoTheme.space12
+
+                    MeoTextField {
+                        id: darkStartField
+                        width: 180 * MeoTheme.globalScale
+                        label: qsTr("Dark mode starts")
+                        placeholder: "19:00"
+                        text: AppearanceBackend.darkStartTime
+                    }
+
+                    MeoTextField {
+                        id: lightStartField
+                        width: 180 * MeoTheme.globalScale
+                        label: qsTr("Light mode starts")
+                        placeholder: "07:00"
+                        text: AppearanceBackend.lightStartTime
+                    }
+
+                    MeoButton {
+                        text: qsTr("Apply schedule")
+                        type: "tonal"
+                        enabled: AppearanceBackend.available && !AppearanceBackend.busy
+                        onClicked: AppearanceBackend.setAutoTheme(
+                            true, "custom", darkStartField.text, lightStartField.text)
+                    }
                 }
 
                 MeoText {

@@ -147,10 +147,22 @@ Item {
             title: qsTr("Language preferences saved")
             text: qsTr("Sign out and sign in to apply system language and formats to all applications.")
         }
+        MeoTextField {
+            id: languageSearch
+            width: parent.width
+            label: qsTr("Filter languages")
+            placeholder: qsTr("Search by language name or code (e.g. 中文, zh_CN, en_US)")
+        }
         MeoExposedDropdown {
             width: parent.width
             label: qsTr("System language")
-            model: RegionalBackend.languages
+            model: {
+                const q = languageSearch.text.trim().toLowerCase()
+                if (q === "")
+                    return RegionalBackend.languages
+                return RegionalBackend.languages.filter(item =>
+                    (String(item.label || "") + " " + String(item.id || "")).toLowerCase().includes(q))
+            }
             textRole: "label"
             valueRole: "id"
             currentValue: RegionalBackend.preferences.language
@@ -429,9 +441,16 @@ Item {
                         spacing: MeoTheme.space8
 
                         MeoButton {
+                            text: qsTr("Configure input methods")
+                            icon.name: "keyboard"
+                            type: "filled"
+                            onClicked: root.navigateTo("input-method")
+                        }
+
+                        MeoButton {
                             text: qsTr("Open Apps")
                             icon.name: "apps"
-                            type: "filled"
+                            type: "tonal"
                             onClicked: root.navigateTo("applications")
                         }
 

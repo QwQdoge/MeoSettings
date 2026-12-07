@@ -15,13 +15,7 @@
 
 RegionalBackend::RegionalBackend(QObject *parent) : BackendBase(parent)
 {
-    QSet<QString> seen;
-    for (const auto &locale : QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory)) {
-        const QString id = locale.name();
-        if (id == "C" || seen.contains(id)) continue;
-        seen.insert(id);
-        m_languages.append(QVariantMap{{"id", id}, {"label", locale.nativeLanguageName() + " · " + locale.nativeTerritoryName()}});
-    }
+    QSet<QString> generatedBaseLocales;
     QFile generated(QStringLiteral("/etc/locale.gen"));
     if (generated.open(QIODevice::ReadOnly)) {
         while (!generated.atEnd()) {
@@ -32,10 +26,54 @@ RegionalBackend::RegionalBackend(QObject *parent) : BackendBase(parent)
             locale_t native = newlocale(LC_ALL_MASK, id.toUtf8().constData(), nullptr);
             if (!native) continue;
             freelocale(native);
-            const QLocale locale(id.section('.', 0, 0));
-            m_formats.append(QVariantMap{{"id", id}, {"label", locale.nativeLanguageName() + " · " + locale.nativeTerritoryName()}});
+            const QString baseId = id.section('.', 0, 0);
+            generatedBaseLocales.insert(baseId);
+            const QLocale locale(baseId);
+            const QString langName = locale.nativeLanguageName();
+            const QString territory = locale.nativeTerritoryName();
+            const QString label = (langName.isEmpty() ? baseId : (territory.isEmpty() ? langName : langName + QStringLiteral(" · ") + territory))
+                + QStringLiteral(" (") + id + QStringLiteral(")");
+            m_formats.append(QVariantMap{{"id", id}, {"label", label}});
         }
     }
+    std::sort(m_formats.begin(), m_formats.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("label")).toString().localeAwareCompare(
+            b.toMap().value(QStringLiteral("label")).toString()) < 0;
+    });
+
+    static const QStringList commonLocales = {
+        QStringLiteral("zh_CN"), QStringLiteral("zh_TW"), QStringLiteral("en_US"),
+        QStringLiteral("en_GB"), QStringLiteral("ja_JP"), QStringLiteral("ko_KR"),
+        QStringLiteral("de_DE"), QStringLiteral("fr_FR"), QStringLiteral("es_ES"),
+        QStringLiteral("ru_RU")
+    };
+    QSet<QString> seen;
+    QVariantList prioritized;
+    QVariantList others;
+    for (const auto &locale : QLocale::matchingLocales(QLocale::AnyLanguage, QLocale::AnyScript, QLocale::AnyTerritory)) {
+        const QString id = locale.name();
+        if (id == QLatin1String("C") || id == QLatin1String("POSIX") || seen.contains(id)) continue;
+        const QString langName = locale.nativeLanguageName().trimmed();
+        if (langName.isEmpty()) continue;
+        seen.insert(id);
+        const QString territory = locale.nativeTerritoryName().trimmed();
+        const QString label = (territory.isEmpty() ? langName : langName + QStringLiteral(" · ") + territory)
+            + QStringLiteral(" (") + id + QStringLiteral(")");
+        const QVariantMap entry{{"id", id}, {"label", label}};
+        if (generatedBaseLocales.contains(id) || commonLocales.contains(id))
+            prioritized.append(entry);
+        else
+            others.append(entry);
+    }
+    auto byLabel = [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value(QStringLiteral("label")).toString().localeAwareCompare(
+            b.toMap().value(QStringLiteral("label")).toString()) < 0;
+    };
+    std::sort(prioritized.begin(), prioritized.end(), byLabel);
+    std::sort(others.begin(), others.end(), byLabel);
+    m_languages = prioritized;
+    m_languages.append(others);
+
     refresh();
 }
 
