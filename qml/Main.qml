@@ -498,6 +498,24 @@ ApplicationWindow {
         anchors.bottomMargin: navigation.compactNavigationHeight
         clip: true
 
+        function askMeoAi() {
+            const title = root.titleForRoute(root.currentRoute)
+            const prompt = root.currentRoute === "home"
+                ? qsTr("Help me configure my MeoArch system settings.")
+                : qsTr("Help me with MeoArch Settings (%1).").arg(title)
+            Qt.openUrlExternally("meoai://ask?prompt=" + encodeURIComponent(prompt))
+        }
+
+        Component {
+            id: askAiAction
+            MeoIconButton {
+                icon.name: "auto_awesome"
+                Accessible.name: qsTr("Ask Meo AI")
+                toolTipText: qsTr("Ask Meo AI")
+                onClicked: contentHost.askMeoAi()
+            }
+        }
+
         MeoTopAppBar {
             id: compactTopBar
             anchors.left: parent.left
@@ -508,6 +526,7 @@ ApplicationWindow {
                   : (root.currentRoute === "display" ? qsTr("Display & touch")
                                                       : root.titleForRoute(root.currentRoute))
             type: "small"
+            actions: [askAiAction]
             navigationIcon: Component {
                 MeoIconButton {
                     icon.name: root.currentRoute === "home" ? "menu" : "arrow_back"
@@ -535,6 +554,7 @@ ApplicationWindow {
             visible: root.desktopDetailRoute
             title: root.titleForRoute(root.parentRouteFor(root.currentRoute))
             type: "small"
+            actions: [askAiAction]
             navigationIcon: Component {
                 MeoIconButton {
                     icon.name: "arrow_back"
@@ -561,6 +581,20 @@ ApplicationWindow {
                 root.lastLoadedRoute = pageHost.readyPageKey
                 root.pageReady(pageHost.readyPageKey)
             }
+        }
+
+        MeoIconButton {
+            visible: !compactTopBar.visible && !desktopBackBar.visible
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: MeoTheme.space12
+            anchors.rightMargin: MeoTheme.space16
+            z: 5
+            type: "tonal"
+            icon.name: "auto_awesome"
+            Accessible.name: qsTr("Ask Meo AI")
+            toolTipText: qsTr("Ask Meo AI")
+            onClicked: contentHost.askMeoAi()
         }
     }
 
