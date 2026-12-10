@@ -41,6 +41,7 @@ class PackageInventoryBackend final : public BackendBase
 
 public:
     explicit PackageInventoryBackend(QObject *parent = nullptr);
+    ~PackageInventoryBackend() override;
 
     QVariantList groups() const;
     QString summary() const;

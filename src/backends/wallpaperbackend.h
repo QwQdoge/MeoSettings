@@ -12,6 +12,7 @@ class WallpaperBackend final : public BackendBase
     Q_PROPERTY(QVariantList images READ images NOTIFY changed)
 public:
     explicit WallpaperBackend(QObject *parent = nullptr);
+    ~WallpaperBackend() override;
     QVariantList wallpapers() const { return m_wallpapers; }
     QVariantList images() const { return m_images; }
     Q_INVOKABLE void refresh();

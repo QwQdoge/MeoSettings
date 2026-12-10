@@ -1,4 +1,5 @@
 #include "wallpaperbackend.h"
+#include "processcleanup.h"
 #include <KSharedConfig>
 #include <KConfigGroup>
 #include <QFileInfo>
@@ -127,4 +128,9 @@ void WallpaperBackend::removeImported(const QUrl &image)
     }
     if (!QFile::remove(file.absoluteFilePath())) { setError(tr("Cannot remove this imported wallpaper.")); return; }
     clearError(); refresh();
+}
+
+WallpaperBackend::~WallpaperBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

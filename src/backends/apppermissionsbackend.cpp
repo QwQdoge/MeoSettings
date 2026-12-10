@@ -1,4 +1,5 @@
 #include "apppermissionsbackend.h"
+#include "processcleanup.h"
 
 #include <QProcessEnvironment>
 #include <QStandardPaths>
@@ -249,4 +250,9 @@ QVariantList AppPermissionsBackend::parsePermissionOutput(const QByteArray &payl
         result.push_back(rule);
     }
     return result;
+}
+
+AppPermissionsBackend::~AppPermissionsBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

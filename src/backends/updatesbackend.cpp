@@ -1,4 +1,5 @@
 #include "updatesbackend.h"
+#include "processcleanup.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -801,4 +802,9 @@ QStringList UpdatesBackend::parsedForeignPackages() const
         }
     }
     return packages;
+}
+
+UpdatesBackend::~UpdatesBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

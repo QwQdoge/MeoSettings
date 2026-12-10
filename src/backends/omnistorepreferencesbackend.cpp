@@ -1,4 +1,5 @@
 #include "omnistorepreferencesbackend.h"
+#include "processcleanup.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -207,4 +208,9 @@ void OmniStorePreferencesBackend::finished(int exitCode, QProcess::ExitStatus st
         m_pending.clear();
         start(next.first(), next.mid(1));
     }
+}
+
+OmniStorePreferencesBackend::~OmniStorePreferencesBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

@@ -1,4 +1,5 @@
 #include "omnistoreappsbackend.h"
+#include "processcleanup.h"
 
 #include <QDateTime>
 #include <QHash>
@@ -823,4 +824,9 @@ void OmniStoreAppsBackend::finishWithError(const QString &error)
     }
     setError(error);
     Q_EMIT changed();
+}
+
+OmniStoreAppsBackend::~OmniStoreAppsBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

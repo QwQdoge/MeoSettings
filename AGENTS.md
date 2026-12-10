@@ -69,6 +69,13 @@ Keep maintained contracts in `docs/`. Project records belong under `$MEO_DOCS_RO
 
 Preserve unrelated dirty work and avoid destructive cleanup or unapproved live-system changes.
 
+## Quality standards (concise)
+
+- **Code & resource reliability**: Compilation does not prove correctness. Check C++/Qt/QML memory/QObject lifetimes, duplicate signal/slot connections, thread/timer/FD/network cleanup, and repeated create -> use -> destroy -> recreate lifecycles. Use ASan/UBSan (`-fsanitize=address,undefined`) in debug/test builds only, never in Release.
+- **Systemd & shutdown safety**: When touching services, helpers, or session/power integration, ensure clean `SIGTERM` handling, child process/thread cleanup, non-blocking shutdown, and valid unit settings (`Type=`, `TimeoutStopSec`, `KillMode`, `Restart`) verified with `systemd-analyze verify`.
+- **UI/UX & accessibility**: Follow MeoUI / Material Design 3; prioritize intuitive interaction over decoration. Enforce consistency, state visibility, action feedback, clear affordance/navigation, error prevention/recovery, keyboard navigation, and contrast; provide loading, empty, success, and error states.
+- **Verification & reporting**: Run relevant static checks (`qmllint`, `clang-tidy`), CTest, and offscreen/UI smoke checks without hiding warnings or failures. Report changes, checks executed (pass/fail), resource/integration risks, and remaining gaps.
+
 ## MeoArch documentation map
 
 - Docs site: https://meoarch.org/docs/ (MeoUI specification: app shell, settings pattern, page types, dynamic color, API lifecycle, localization). Agent entry points: https://meoarch.org/llms.txt and https://meoarch.org/docs/meoui/for-agents.md. The canonical source is the MeoUI repository `docs/`; if they disagree, the repository wins.

@@ -1,4 +1,5 @@
 #include "dynamiccolorbackend.h"
+#include "processcleanup.h"
 
 #include <QColor>
 #include <QDir>
@@ -181,4 +182,9 @@ void DynamicColorBackend::applySource(const QString &requestedSource, const QStr
     // notifies KDE as one user-approved operation.
     setBusy(true);
     m_process.start(m_toolPath, arguments);
+}
+
+DynamicColorBackend::~DynamicColorBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

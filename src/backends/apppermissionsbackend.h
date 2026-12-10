@@ -27,6 +27,7 @@ class AppPermissionsBackend final : public BackendBase
 
 public:
     explicit AppPermissionsBackend(QObject *parent = nullptr);
+    ~AppPermissionsBackend() override;
 
     QVariantList apps() const;
     QString summary() const;

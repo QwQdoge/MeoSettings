@@ -1,4 +1,5 @@
 #include "packageinventorybackend.h"
+#include "processcleanup.h"
 
 #include <QProcessEnvironment>
 #include <QRegularExpression>
@@ -322,4 +323,9 @@ void PackageInventoryBackend::timeoutCurrentStage()
     }
     m_process->kill();
     finishWithError(tr("The local package inventory timed out before completing."));
+}
+
+PackageInventoryBackend::~PackageInventoryBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

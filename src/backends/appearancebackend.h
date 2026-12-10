@@ -12,6 +12,7 @@ class AppearanceBackend final : public BackendBase {
     Q_PROPERTY(QString lightStartTime READ lightStartTime NOTIFY changed)
 public:
     explicit AppearanceBackend(QObject *parent = nullptr);
+    ~AppearanceBackend() override;
     bool recoveryAvailable() const;
     QString status() const { return m_status; }
     bool autoMode() const { return m_autoMode; }

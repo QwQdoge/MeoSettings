@@ -63,6 +63,7 @@ class OmniStoreAppsBackend final : public BackendBase
 
 public:
     explicit OmniStoreAppsBackend(QObject *parent = nullptr);
+    ~OmniStoreAppsBackend() override;
 
     QVariantList sources() const;
     QVariantList applications() const;

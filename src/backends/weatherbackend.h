@@ -16,6 +16,7 @@ class WeatherBackend final : public BackendBase
 
 public:
     explicit WeatherBackend(QObject *parent = nullptr);
+    ~WeatherBackend() override;
 
     QString city() const;
     QString refresherPath() const;

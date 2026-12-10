@@ -1,4 +1,5 @@
 #include "appearancebackend.h"
+#include "processcleanup.h"
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include <QStandardPaths>
@@ -134,4 +135,10 @@ void AppearanceBackend::restore()
 {
     if (!recoveryAvailable()) { setError(tr("No Meo appearance snapshot is available.")); return; }
     run(QStringLiteral("/usr/bin/meo-desktop-apply"), {QStringLiteral("--restore-latest"), QStringLiteral("--quiet")});
+}
+
+AppearanceBackend::~AppearanceBackend()
+{
+    m_timeout.stop();
+    MeoProcessCleanup::stopForDestruction(m_process);
 }

@@ -26,6 +26,7 @@ class OmniStorePreferencesBackend final : public BackendBase
 
 public:
     explicit OmniStorePreferencesBackend(QObject *parent = nullptr);
+    ~OmniStorePreferencesBackend() override;
 
     bool supported() const { return m_supported; }
     bool autoUpdate() const { return m_autoUpdate; }

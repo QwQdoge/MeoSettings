@@ -66,6 +66,7 @@ class UpdatesBackend final : public BackendBase
 
 public:
     explicit UpdatesBackend(QObject *parent = nullptr);
+    ~UpdatesBackend() override;
 
     QVariantList updates() const;
     QVariantList configuredRepositories() const;

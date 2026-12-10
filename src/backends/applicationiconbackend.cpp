@@ -1,4 +1,5 @@
 #include "applicationiconbackend.h"
+#include "processcleanup.h"
 
 #include <QDir>
 #include <QFile>
@@ -637,7 +638,13 @@ ApplicationIconBackend::ApplicationIconBackend(QObject *parent, const QString &t
     refresh();
 }
 
-ApplicationIconBackend::~ApplicationIconBackend() = default;
+ApplicationIconBackend::~ApplicationIconBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
+    MeoProcessCleanup::stopForDestruction(m_listingProcess);
+    MeoProcessCleanup::stopForDestruction(m_aiPackDescribeProcess);
+    MeoProcessCleanup::stopForDestruction(m_aiPackPreviewProcess);
+}
 
 QString ApplicationIconBackend::toolPath() const { return m_toolPath; }
 QString ApplicationIconBackend::style() const { return m_style; }

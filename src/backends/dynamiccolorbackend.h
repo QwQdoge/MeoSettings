@@ -18,6 +18,7 @@ class DynamicColorBackend final : public BackendBase
 
 public:
     explicit DynamicColorBackend(QObject *parent = nullptr);
+    ~DynamicColorBackend() override;
 
     QString toolPath() const;
     QString lastResult() const;

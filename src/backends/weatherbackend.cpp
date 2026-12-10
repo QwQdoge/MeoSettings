@@ -1,4 +1,5 @@
 #include "weatherbackend.h"
+#include "processcleanup.h"
 
 #include <QProcess>
 #include <QSettings>
@@ -106,4 +107,9 @@ void WeatherBackend::refreshNow()
     clearError();
     setBusy(true);
     m_process.start(m_refresherPath, {QStringLiteral("--city"), m_city});
+}
+
+WeatherBackend::~WeatherBackend()
+{
+    MeoProcessCleanup::stopForDestruction(m_process);
 }
