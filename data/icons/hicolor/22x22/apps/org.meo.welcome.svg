@@ -1,7 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22" role="img" aria-label="Meo Welcome 22 pixel optical master">
-  <circle cx="7" cy="7" r="6" fill="#A275FF"/>
-  <circle cx="15" cy="7" r="6" fill="#6C42C1"/>
-  <circle cx="15" cy="15" r="6" fill="#8BE0CF"/>
-  <circle cx="7" cy="15" r="6" fill="#FFB4AB"/>
-  <circle cx="11" cy="11" r="3" fill="#FFF1C7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Meo Welcome">
+  <defs>
+    <linearGradient id="bg-welcome" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="40" height="40" rx="12" fill="url(#bg-welcome)"/>
+  <path fill="#F5F3FF" d="M24 24C17 24 12 20 12 15C12 12 14 10 17 10C22 10 24 16 24 24Z"/>
+  <path fill="#DDD6FE" d="M24 24C24 16 26 10 31 10C34 10 36 12 36 15C36 20 31 24 24 24Z"/>
+  <path fill="#99F6E4" d="M24 24C30 25 35 29 35 33C35 36 33 38 29 38C25 38 23 32 24 24Z"/>
+  <path fill="#FBCFE8" d="M24 24C25 32 23 38 19 38C15 38 13 36 13 33C13 29 18 25 24 24Z"/>
+  <circle cx="24" cy="24" r="4" fill="#FEF08A"/>
 </svg>

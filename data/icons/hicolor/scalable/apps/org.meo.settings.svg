@@ -1,8 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Meo Settings">
-  <path fill="#7661C9" d="M10 12H38V16H10Z"/>
-  <circle cx="18" cy="14" r="5" fill="#B69DF8"/>
-  <path fill="#4B2B82" d="M10 22H38V26H10Z"/>
-  <circle cx="30" cy="24" r="5" fill="#8BE0CF"/>
-  <path fill="#7661C9" d="M10 32H38V36H10Z"/>
-  <circle cx="22" cy="34" r="5" fill="#FFB4AB"/>
+  <defs>
+    <linearGradient id="bg-settings" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B7DB1"/>
+      <stop offset="100%" stop-color="#2D4367"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="40" height="40" rx="12" fill="url(#bg-settings)"/>
+  <path fill="#FFFFFF" d="M22 11H26L27 15L30 16L33 14L36 17L34 20L35 23L39 24V28L35 29L34 32L36 35L33 38L30 36L27 37L26 41H22L21 37L18 36L15 38L12 35L14 32L13 29L9 28V24L13 23L14 20L12 17L15 14L18 16L21 15Z" transform="translate(0 -2)"/>
+  <circle cx="24" cy="24" r="6" fill="#DBEAFE"/>
+  <circle cx="24" cy="24" r="3" fill="#2D4367"/>
 </svg>
