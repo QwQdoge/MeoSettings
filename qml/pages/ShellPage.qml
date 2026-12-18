@@ -480,6 +480,11 @@ Item {
 
     ]
 
+    property string activeSection: "all"
+    function sectionVisible(id) {
+        return activeSection === "all" || activeSection === id
+    }
+
     function optionValue(row, optionIndex) {
         if (!row.options || optionIndex < 0 || optionIndex >= row.options.length)
             return undefined
@@ -512,7 +517,88 @@ Item {
         anchors.fill: parent
         metricsOverride: root.rootMetrics
         title: root.isCompact ? "" : qsTr("Desktop & shell")
-        subtitle: qsTr("Configure Meo-owned desktop surfaces through the active Plasma session.")
+        subtitle: qsTr("Configure Meo-owned desktop surfaces and system right-click menus.")
+
+        Flow {
+            width: parent.width
+            spacing: MeoTheme.space8
+
+            Repeater {
+                model: [
+                    { "id": "all", "label": qsTr("All") },
+                    { "id": "context-menu", "label": qsTr("Context menu") },
+                    { "id": "shelf", "label": qsTr("Shelf & Launcher") },
+                    { "id": "notifications", "label": qsTr("Notifications") },
+                    { "id": "time-center", "label": qsTr("Time Center") },
+                    { "id": "top-tasks", "label": qsTr("Top bar & tasks") }
+                ]
+                delegate: MeoFilterChip {
+                    required property var modelData
+                    label: modelData.label
+                    selected: root.activeSection === modelData.id
+                    onClicked: root.activeSection = modelData.id
+                }
+            }
+        }
+
+        MeoSettingsGroup {
+            width: parent.width
+            visible: root.sectionVisible("context-menu")
+            title: qsTr("Context menu")
+            subtitle: qsTr("Keep right-click menus clear with a compact icon bar for common actions and an isolated Properties section.")
+            model: [
+                {
+                    "id": "compactContextMenu",
+                    "title": qsTr("Compact quick-action icon bar"),
+                    "subtitle": qsTr("Place Cut, Copy, Paste, Rename, and Delete in one top icon row instead of separate text items"),
+                    "icon": "content_copy",
+                    "tone": "primary",
+                    "trailingKind": "toggle",
+                    "checked": SurfaceEffectsBackend.compactContextMenu
+                },
+                {
+                    "id": "isolateProperties",
+                    "title": qsTr("Separate Properties group at bottom"),
+                    "subtitle": qsTr("Always place Properties in its own standalone group at the bottom of right-click menus"),
+                    "icon": "info",
+                    "tone": "secondary",
+                    "trailingKind": "toggle",
+                    "checked": SurfaceEffectsBackend.isolateProperties
+                }
+            ]
+            onRowToggled: (index, checked, row) => {
+                if (row.id === "compactContextMenu")
+                    SurfaceEffectsBackend.setCompactContextMenu(checked)
+                else if (row.id === "isolateProperties")
+                    SurfaceEffectsBackend.setIsolateProperties(checked)
+            }
+        }
+
+        Flow {
+            width: parent.width
+            visible: root.sectionVisible("context-menu") && SurfaceEffectsBackend.compactContextMenu
+            spacing: MeoTheme.space8
+
+            Repeater {
+                model: [
+                    { "id": "cut", "label": qsTr("Cut") },
+                    { "id": "copy", "label": qsTr("Copy") },
+                    { "id": "paste", "label": qsTr("Paste") },
+                    { "id": "rename", "label": qsTr("Rename") },
+                    { "id": "trash", "label": qsTr("Delete / Trash") },
+                    { "id": "refresh", "label": qsTr("Refresh") },
+                    { "id": "select_all", "label": qsTr("Select all") }
+                ]
+                delegate: MeoFilterChip {
+                    required property var modelData
+                    label: modelData.label
+                    selected: SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) >= 0
+                    onClicked: SurfaceEffectsBackend.toggleContextMenuQuickAction(
+                        modelData.id,
+                        SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) < 0)
+                }
+            }
+        }
 
         Column {
             width: parent.width
@@ -545,6 +631,7 @@ Item {
 
         MeoSettingsGroup {
             width: parent.width
+            visible: root.sectionVisible("top-tasks")
             title: qsTr("Quick Settings & top bar")
             subtitle: qsTr("Top-bar status, appearance, and Quick Settings tile layout.")
             model: [{
@@ -738,64 +825,6 @@ Item {
                 type: "tonal"
                 enabled: !ShellSettingsBackend.busy
                 onClicked: ShellSettingsBackend.resetTopTasks()
-            }
-        }
-
-        MeoSettingsGroup {
-            width: parent.width
-            title: qsTr("Context menu")
-            subtitle: qsTr("Keep right-click menus clear with a compact icon bar for common actions and an isolated Properties section.")
-            model: [
-                {
-                    "id": "compactContextMenu",
-                    "title": qsTr("Compact quick-action icon bar"),
-                    "subtitle": qsTr("Place Cut, Copy, Paste, Rename, and Delete in one top icon row instead of separate text items"),
-                    "icon": "content_copy",
-                    "tone": "primary",
-                    "trailingKind": "toggle",
-                    "checked": SurfaceEffectsBackend.compactContextMenu
-                },
-                {
-                    "id": "isolateProperties",
-                    "title": qsTr("Separate Properties group at bottom"),
-                    "subtitle": qsTr("Always place Properties in its own standalone group at the bottom of right-click menus"),
-                    "icon": "info",
-                    "tone": "secondary",
-                    "trailingKind": "toggle",
-                    "checked": SurfaceEffectsBackend.isolateProperties
-                }
-            ]
-            onRowToggled: (index, checked, row) => {
-                if (row.id === "compactContextMenu")
-                    SurfaceEffectsBackend.setCompactContextMenu(checked)
-                else if (row.id === "isolateProperties")
-                    SurfaceEffectsBackend.setIsolateProperties(checked)
-            }
-        }
-
-        Flow {
-            width: parent.width
-            visible: SurfaceEffectsBackend.compactContextMenu
-            spacing: MeoTheme.space8
-
-            Repeater {
-                model: [
-                    { "id": "cut", "label": qsTr("Cut") },
-                    { "id": "copy", "label": qsTr("Copy") },
-                    { "id": "paste", "label": qsTr("Paste") },
-                    { "id": "rename", "label": qsTr("Rename") },
-                    { "id": "trash", "label": qsTr("Delete / Trash") },
-                    { "id": "refresh", "label": qsTr("Refresh") },
-                    { "id": "select_all", "label": qsTr("Select all") }
-                ]
-                delegate: MeoFilterChip {
-                    required property var modelData
-                    label: modelData.label
-                    selected: SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) >= 0
-                    onClicked: SurfaceEffectsBackend.toggleContextMenuQuickAction(
-                        modelData.id,
-                        SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) < 0)
-                }
             }
         }
 
