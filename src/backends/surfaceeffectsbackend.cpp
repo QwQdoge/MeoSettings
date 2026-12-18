@@ -9,8 +9,12 @@ namespace
 {
 constexpr auto configFile = "meo-shellrc";
 constexpr auto groupName = "Appearance";
+constexpr auto contextMenuGroupName = "ContextMenu";
 constexpr auto transparencyKey = "SurfaceTransparency";
 constexpr auto blurKey = "SurfaceBlur";
+constexpr auto compactBarKey = "CompactActionBar";
+constexpr auto isolatePropertiesKey = "IsolateProperties";
+constexpr auto quickActionsKey = "QuickActions";
 // KWin's default blur strength (5) is faint. A Pixel-like frosted look needs a
 // stronger, soft blur with no grain. Only applied when the user has not chosen
 // a strength themselves.
@@ -41,7 +45,8 @@ SurfaceEffectsBackend::SurfaceEffectsBackend(QObject *parent)
     , m_watcher(KConfigWatcher::create(KSharedConfig::openConfig(QString::fromLatin1(configFile))))
 {
     connect(m_watcher.data(), &KConfigWatcher::configChanged, this, [this](const KConfigGroup &group) {
-        if (group.name() == QLatin1String(groupName)) {
+        if (group.name() == QLatin1String(groupName)
+            || group.name() == QLatin1String(contextMenuGroupName)) {
             refresh();
         }
     });
@@ -56,9 +61,22 @@ void SurfaceEffectsBackend::refresh()
     const KConfigGroup group(config, QString::fromLatin1(groupName));
     const bool transparency = group.readEntry(transparencyKey, false);
     const bool blur = group.readEntry(blurKey, false);
-    if (transparency != m_transparency || blur != m_blur) {
+    const KConfigGroup cmGroup(config, QString::fromLatin1(contextMenuGroupName));
+    const bool compactBar = cmGroup.readEntry(compactBarKey, true);
+    const bool isolateProps = cmGroup.readEntry(isolatePropertiesKey, true);
+    const QStringList defaultActions = {
+        QStringLiteral("cut"), QStringLiteral("copy"), QStringLiteral("paste"),
+        QStringLiteral("rename"), QStringLiteral("trash")
+    };
+    const QStringList quickActions = cmGroup.readEntry(quickActionsKey, defaultActions);
+    if (transparency != m_transparency || blur != m_blur
+        || compactBar != m_compactContextMenu || isolateProps != m_isolateProperties
+        || quickActions != m_contextMenuQuickActions) {
         m_transparency = transparency;
         m_blur = blur;
+        m_compactContextMenu = compactBar;
+        m_isolateProperties = isolateProps;
+        m_contextMenuQuickActions = quickActions;
         Q_EMIT changed();
     }
 }
@@ -85,6 +103,55 @@ bool SurfaceEffectsBackend::write(bool transparency, bool blur)
     group.writeEntry(blurKey, blur, KConfig::Notify);
     if (!group.sync()) {
         setError(tr("The surface effect preference could not be saved."));
+        refresh();
+        return false;
+    }
+    refresh();
+    return true;
+}
+
+void SurfaceEffectsBackend::setCompactContextMenu(bool enabled)
+{
+    writeContextMenu(enabled, m_isolateProperties, m_contextMenuQuickActions);
+}
+
+void SurfaceEffectsBackend::setIsolateProperties(bool enabled)
+{
+    writeContextMenu(m_compactContextMenu, enabled, m_contextMenuQuickActions);
+}
+
+void SurfaceEffectsBackend::toggleContextMenuQuickAction(const QString &actionId, bool enabled)
+{
+    static const QStringList canonicalOrder = {
+        QStringLiteral("cut"), QStringLiteral("copy"), QStringLiteral("paste"),
+        QStringLiteral("rename"), QStringLiteral("trash"),
+        QStringLiteral("refresh"), QStringLiteral("select_all")
+    };
+    const QString clean = actionId.trimmed().toLower();
+    if (!canonicalOrder.contains(clean))
+        return;
+    QStringList next = m_contextMenuQuickActions;
+    if (enabled && !next.contains(clean))
+        next.append(clean);
+    else if (!enabled)
+        next.removeAll(clean);
+    QStringList ordered;
+    for (const QString &id : canonicalOrder) {
+        if (next.contains(id))
+            ordered.append(id);
+    }
+    writeContextMenu(m_compactContextMenu, m_isolateProperties, ordered);
+}
+
+bool SurfaceEffectsBackend::writeContextMenu(bool compactBar, bool isolateProps, const QStringList &quickActions)
+{
+    clearError();
+    auto group = KSharedConfig::openConfig(QString::fromLatin1(configFile))->group(QString::fromLatin1(contextMenuGroupName));
+    group.writeEntry(compactBarKey, compactBar, KConfig::Notify);
+    group.writeEntry(isolatePropertiesKey, isolateProps, KConfig::Notify);
+    group.writeEntry(quickActionsKey, quickActions, KConfig::Notify);
+    if (!group.sync()) {
+        setError(tr("The context menu preference could not be saved."));
         refresh();
         return false;
     }

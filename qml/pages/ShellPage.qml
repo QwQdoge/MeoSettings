@@ -741,6 +741,64 @@ Item {
             }
         }
 
+        MeoSettingsGroup {
+            width: parent.width
+            title: qsTr("Context menu")
+            subtitle: qsTr("Keep right-click menus clear with a compact icon bar for common actions and an isolated Properties section.")
+            model: [
+                {
+                    "id": "compactContextMenu",
+                    "title": qsTr("Compact quick-action icon bar"),
+                    "subtitle": qsTr("Place Cut, Copy, Paste, Rename, and Delete in one top icon row instead of separate text items"),
+                    "icon": "content_copy",
+                    "tone": "primary",
+                    "trailingKind": "toggle",
+                    "checked": SurfaceEffectsBackend.compactContextMenu
+                },
+                {
+                    "id": "isolateProperties",
+                    "title": qsTr("Separate Properties group at bottom"),
+                    "subtitle": qsTr("Always place Properties in its own standalone group at the bottom of right-click menus"),
+                    "icon": "info",
+                    "tone": "secondary",
+                    "trailingKind": "toggle",
+                    "checked": SurfaceEffectsBackend.isolateProperties
+                }
+            ]
+            onRowToggled: (index, checked, row) => {
+                if (row.id === "compactContextMenu")
+                    SurfaceEffectsBackend.setCompactContextMenu(checked)
+                else if (row.id === "isolateProperties")
+                    SurfaceEffectsBackend.setIsolateProperties(checked)
+            }
+        }
+
+        Flow {
+            width: parent.width
+            visible: SurfaceEffectsBackend.compactContextMenu
+            spacing: MeoTheme.space8
+
+            Repeater {
+                model: [
+                    { "id": "cut", "label": qsTr("Cut") },
+                    { "id": "copy", "label": qsTr("Copy") },
+                    { "id": "paste", "label": qsTr("Paste") },
+                    { "id": "rename", "label": qsTr("Rename") },
+                    { "id": "trash", "label": qsTr("Delete / Trash") },
+                    { "id": "refresh", "label": qsTr("Refresh") },
+                    { "id": "select_all", "label": qsTr("Select all") }
+                ]
+                delegate: MeoFilterChip {
+                    required property var modelData
+                    label: modelData.label
+                    selected: SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) >= 0
+                    onClicked: SurfaceEffectsBackend.toggleContextMenuQuickAction(
+                        modelData.id,
+                        SurfaceEffectsBackend.contextMenuQuickActions.indexOf(modelData.id) < 0)
+                }
+            }
+        }
+
         Flow {
             width: parent.width
             spacing: MeoTheme.space8
