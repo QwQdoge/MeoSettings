@@ -33,6 +33,7 @@ private:
     QProcess m_process;
     QTimer m_timeout;
     QString m_status;
+    bool m_liveModeSwitch = false;
     bool m_autoMode = false;
     QString m_autoSchedule = QStringLiteral("sunset");
     QString m_darkStartTime = QStringLiteral("19:00");

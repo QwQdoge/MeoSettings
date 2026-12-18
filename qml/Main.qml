@@ -18,6 +18,15 @@ ApplicationWindow {
     // surfaces one step above this background.
     color: MeoTheme.surfaceContainerLow
 
+    Behavior on color {
+        enabled: !MeoTheme.reduceMotion
+        ColorAnimation {
+            duration: MeoTheme.motionDurationShort4
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: MeoTheme.motionEasingStandard
+        }
+    }
+
     AppWindowBlur { window: root }
 
     // Standard App Shell shortcuts (MeoUI APP_SHELL.md).
@@ -544,22 +553,51 @@ ApplicationWindow {
         }
 
         // Wide layouts retain the persistent sidebar, but a detail page still
-        // needs an explicit way to leave its second-level context. Showing the
-        // parent category here avoids duplicating the page's own large title.
-        MeoTopAppBar {
-            id: desktopBackBar
+        // needs an explicit way to leave its second-level context. Animate the
+        // container height and opacity instead of toggling visibility abruptly
+        // so pageHost glides smoothly instead of jumping vertically mid-handoff.
+        Item {
+            id: desktopBackBarContainer
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            visible: root.desktopDetailRoute
-            title: root.titleForRoute(root.parentRouteFor(root.currentRoute))
-            type: "small"
-            actions: [askAiAction]
-            navigationIcon: Component {
-                MeoIconButton {
-                    icon.name: "arrow_back"
-                    Accessible.name: qsTr("Back")
-                    onClicked: root.navigateBack()
+            height: root.desktopDetailRoute ? desktopBackBar.implicitHeight : 0
+            opacity: root.desktopDetailRoute ? 1 : 0
+            visible: height > 0.5
+            clip: true
+
+            Behavior on height {
+                enabled: !MeoTheme.reduceMotion
+                NumberAnimation {
+                    duration: MeoTheme.motionDurationShort4
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: MeoTheme.motionEasingEmphasizedDecelerate
+                }
+            }
+
+            Behavior on opacity {
+                enabled: !MeoTheme.reduceMotion
+                NumberAnimation {
+                    duration: MeoTheme.motionDurationShort3
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: MeoTheme.motionEasingStandard
+                }
+            }
+
+            MeoTopAppBar {
+                id: desktopBackBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                title: root.titleForRoute(root.parentRouteFor(root.currentRoute))
+                type: "small"
+                actions: [askAiAction]
+                navigationIcon: Component {
+                    MeoIconButton {
+                        icon.name: "arrow_back"
+                        Accessible.name: qsTr("Back")
+                        onClicked: root.navigateBack()
+                    }
                 }
             }
         }
@@ -569,9 +607,9 @@ ApplicationWindow {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: compactTopBar.visible ? compactTopBar.bottom
-                         : (desktopBackBar.visible ? desktopBackBar.bottom : parent.top)
+                         : desktopBackBarContainer.bottom
             anchors.bottom: parent.bottom
-            transitionDistance: 32 * MeoTheme.globalScale
+            transitionDistance: 24 * MeoTheme.globalScale
             loadingPlaceholder: settingsPageLoadingPlaceholder
             onPageLoaded: (item) => {
                 // Rapid navigation can change currentRoute while the previous
@@ -580,18 +618,11 @@ ApplicationWindow {
                 // that page with the newest sidebar selection.
                 root.lastLoadedRoute = pageHost.readyPageKey
                 root.pageReady(pageHost.readyPageKey)
-                pageGcTimer.restart()
             }
         }
 
-        Timer {
-            id: pageGcTimer
-            interval: 3000
-            onTriggered: gc()
-        }
-
         MeoIconButton {
-            visible: !compactTopBar.visible && !desktopBackBar.visible
+            visible: !compactTopBar.visible && !root.desktopDetailRoute
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.topMargin: MeoTheme.space12

@@ -26,7 +26,11 @@ AppearanceBackend::AppearanceBackend(QObject *parent) : BackendBase(parent)
         if (code || result != QProcess::NormalExit) {
             if (error().isEmpty()) setError(tr("Appearance was only partially applied: %1. Restore the previous appearance before retrying.")
                 .arg(QString::fromUtf8(m_process.readAllStandardError()).trimmed().left(2048)));
-        } else { m_status = tr("Appearance saved. Sign out and back in to reload every desktop component."); }
+        } else {
+            m_status = m_liveModeSwitch
+                ? tr("Appearance updated.")
+                : tr("Appearance saved. Sign out and back in to reload every desktop component.");
+        }
         refresh();
     });
     refresh();
@@ -69,6 +73,7 @@ void AppearanceBackend::run(const QString &tool, const QStringList &arguments)
 {
     if (busy()) return;
     clearError(); m_status.clear(); Q_EMIT changed(); setBusy(true);
+    m_liveModeSwitch = (tool == QStringLiteral("/usr/bin/meo-theme-mode"));
     m_process.start(tool, arguments); m_timeout.start();
 }
 void AppearanceBackend::applyPreset()
