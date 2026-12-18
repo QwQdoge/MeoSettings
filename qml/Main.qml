@@ -437,7 +437,7 @@ ApplicationWindow {
         id: settingsPageLoadingPlaceholder
 
         Rectangle {
-            color: "transparent"
+            color: MeoTheme.surfaceContainerLow
 
             Column {
                 anchors.left: parent.left
@@ -580,7 +580,14 @@ ApplicationWindow {
                 // that page with the newest sidebar selection.
                 root.lastLoadedRoute = pageHost.readyPageKey
                 root.pageReady(pageHost.readyPageKey)
+                pageGcTimer.restart()
             }
+        }
+
+        Timer {
+            id: pageGcTimer
+            interval: 3000
+            onTriggered: gc()
         }
 
         MeoIconButton {
