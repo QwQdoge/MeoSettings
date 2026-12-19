@@ -58,6 +58,11 @@ Item {
             text: qsTr("Some applications may need to be reopened to adopt the new pointer. The preview shows the first frame of the installed theme; animation follows the theme itself.")
         }
         MeoButton { text: qsTr("Refresh installed themes"); type: "tonal"; onClicked: InputDevices.refreshCursorThemes() }
+        ConfigSchemaGroups {
+            width: parent.width
+            schemaId: "launch-feedback"
+            onApplied: (message) => toast.show(message)
+        }
         MeoButton { text: qsTr("Advanced cursor settings"); type: "text"; enabled: KcmBridge.isAvailable("kcm_cursortheme"); onClicked: root.navigateTo("kcm:kcm_cursortheme") }
     }
 }

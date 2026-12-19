@@ -15,7 +15,7 @@ Item {
     property string focusSection: ""
     readonly property var styleSections: [
         { "id": "shell-surfaces", "title": qsTr("Shape and transparency"), "subtitle": qsTr("Corner roundness, translucency and blur of panels, popups and Meo apps") },
-        { "id": "window-appearance", "title": qsTr("Windows"), "subtitle": qsTr("Window corners, title bar, shadows, transparency and animation") },
+        { "id": "window-appearance", "title": qsTr("Windows & animations"), "subtitle": qsTr("Window corners, title bar, shadows, transparency, and Meo / KDE / installed open and minimize animations") },
         { "id": "application-style", "title": qsTr("Application style"), "subtitle": qsTr("Toolbar labels and icons in applications") },
         { "id": "icons", "title": qsTr("System icon theme"), "subtitle": qsTr("Icons used by applications and the workspace") },
         { "id": "window-decorations", "title": qsTr("Window decorations"), "subtitle": qsTr("Title-bar buttons and window borders") },
@@ -163,13 +163,14 @@ Item {
             "interactive": false
         },
         {
-            "title": qsTr("Motion"),
+            "id": "motion",
+            "title": qsTr("Motion & window animations"),
             "subtitle": root.motionSummary,
             "icon": "animation",
             "tone": "secondary",
-            "trailingKind": "status",
-            "trailingText": MeoTheme.reduceMotion ? qsTr("Reduced") : qsTr("Enabled"),
-            "interactive": false
+            "route": "desktop-effects",
+            "enabled": true,
+            "trailingKind": "chevron"
         }
     ]
 
@@ -241,7 +242,7 @@ Item {
         root.moduleRow("kcm_colors", qsTr("Color scheme & contrast"), qsTr("Inspect installed platform color schemes and compatibility colors"), "contrast"),
         ({"title": qsTr("Wallpaper"), "subtitle": qsTr("Choose a desktop image and layout"), "icon": "wallpaper", "route": "wallpaper", "enabled": true, "trailingKind": "chevron"}),
         ({"title": qsTr("Plasma style"), "subtitle": qsTr("Panels, widgets, popups and notifications are drawn by Meo Shell and follow the Meo color scheme"), "icon": "dashboard", "tone": "tertiary", "enabled": false, "trailingKind": "none"}),
-        ({"title": qsTr("Cursors"), "subtitle": qsTr("Installed pointer themes and sizes"), "icon": "mouse", "route": "cursors", "enabled": true, "trailingKind": "chevron"}),
+        ({"title": qsTr("Cursors & launch feedback"), "subtitle": qsTr("Installed pointer themes, sizes, and app-launch spinning cursor"), "icon": "mouse", "route": "cursors", "enabled": true, "trailingKind": "chevron"}),
         ({"title": qsTr("Fonts"), "subtitle": qsTr("Interface, fixed width, menus and window titles"), "icon": "format_size", "route": "fonts", "enabled": true, "trailingKind": "chevron"}),
         ({"title": qsTr("Effects and animation"), "subtitle": qsTr("Animation speed, blur, wobbly windows and other desktop effects"), "icon": "blur_on", "route": "desktop-effects", "enabled": true, "trailingKind": "chevron"})
     ]
@@ -489,6 +490,8 @@ Item {
             onRowActivated: (index, row) => {
                 if (row.id === "dynamic-color")
                     dynamicColorDetails.open()
+                else if (row.enabled && row.route)
+                    root.navigateTo(row.route)
             }
         }
 

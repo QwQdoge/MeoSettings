@@ -10,7 +10,10 @@
 #include <QDBusVariant>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLibraryInfo>
+#include <QLocale>
 #include <QProcess>
 #include <QStandardPaths>
 #include <algorithm>
@@ -147,8 +150,12 @@ Map needsShapeCorners(Map row)
 
 // One of several mutually exclusive KWin effects (or none). The choice
 // value is the effect id; selecting one enables it and disables the others.
+// When `exclusiveCategory` is non-empty, installed KWin scripted effects whose
+// metadata.json declares that X-KWin-Exclusive-Category (including Meo, KDE,
+// and user-installed third-party effects) are discovered dynamically.
 Map exclusiveEffects(const char *id, const char *label, const char *description,
-                     std::initializer_list<std::tuple<const char *, const char *, bool>> effects)
+                     std::initializer_list<std::tuple<const char *, const char *, bool>> effects,
+                     const char *exclusiveCategory = nullptr)
 {
     QVariantList choices;
     QVariantList names;
@@ -166,7 +173,65 @@ Map exclusiveEffects(const char *id, const char *label, const char *description,
     row.insert("default", def);
     row.insert("exclusive", names);
     row.insert("exclusiveDefaults", defaults);
+    if (exclusiveCategory && *exclusiveCategory)
+        row.insert("dynamicExclusiveCategory", QString::fromLatin1(exclusiveCategory));
     return row;
+}
+
+Map launchFeedbackRow()
+{
+    Map row = choice("launchCursorStyle",
+                     QT_TRANSLATE_NOOP("KdeConfigBackend", "App launch pointer feedback"),
+                     QT_TRANSLATE_NOOP("KdeConfigBackend", "Show pointer feedback while an application is starting"),
+                     "klaunchrc", "FeedbackStyle", "BusyCursor", "static",
+                     options({{"static", QT_TRANSLATE_NOOP("KdeConfigBackend", "Spinning pointer (Meo / ChromeOS)")},
+                              {"bouncing", QT_TRANSLATE_NOOP("KdeConfigBackend", "Bouncing icon (KDE)")},
+                              {"blinking", QT_TRANSLATE_NOOP("KdeConfigBackend", "Blinking icon (KDE)")},
+                              {"none", QT_TRANSLATE_NOOP("KdeConfigBackend", "Off")}}),
+                     "launch-feedback");
+    row.insert("launchFeedbackMode", true);
+    return row;
+}
+
+QVariantList launchFeedbackRows()
+{
+    return {
+        launchFeedbackRow(),
+        number("launchCursorTimeout",
+               QT_TRANSLATE_NOOP("KdeConfigBackend", "Pointer feedback timeout"),
+               QT_TRANSLATE_NOOP("KdeConfigBackend", "Stop showing launch feedback if the application takes longer than this"),
+               "klaunchrc", "BusyCursorSettings", "Timeout", 5, 1, 30, 1,
+               QT_TRANSLATE_NOOP("KdeConfigBackend", "s"), "launch-feedback"),
+        toggle("taskbarLaunchFeedback",
+               QT_TRANSLATE_NOOP("KdeConfigBackend", "Shelf launch indicator"),
+               QT_TRANSLATE_NOOP("KdeConfigBackend", "Show an activity indicator on the bottom Shelf while an app opens"),
+               "klaunchrc", "FeedbackStyle", "TaskbarButton", true, "launch-feedback"),
+    };
+}
+
+Map openCloseAnimationRow()
+{
+    return exclusiveEffects(
+        "openCloseAnimation",
+        QT_TRANSLATE_NOOP("KdeConfigBackend", "Window open and close animation"),
+        QT_TRANSLATE_NOOP("KdeConfigBackend", "Choose Meo, KDE, or any installed KWin window animation"),
+        {{"meo_pop", QT_TRANSLATE_NOOP("KdeConfigBackend", "Meo Pop (ChromeOS style)"), true},
+         {"scale", QT_TRANSLATE_NOOP("KdeConfigBackend", "Scale (KDE)"), false},
+         {"fade", QT_TRANSLATE_NOOP("KdeConfigBackend", "Fade (KDE)"), false},
+         {"glide", QT_TRANSLATE_NOOP("KdeConfigBackend", "Glide (KDE)"), false}},
+        "toplevel-open-close-animation");
+}
+
+Map minimizeAnimationRow()
+{
+    return exclusiveEffects(
+        "minimizeAnimation",
+        QT_TRANSLATE_NOOP("KdeConfigBackend", "Window minimize animation"),
+        QT_TRANSLATE_NOOP("KdeConfigBackend", "Choose Meo, KDE, or any installed KWin minimize animation"),
+        {{"meo_minimize", QT_TRANSLATE_NOOP("KdeConfigBackend", "Meo Smooth Minimize (ChromeOS style)"), true},
+         {"squash", QT_TRANSLATE_NOOP("KdeConfigBackend", "Squash (KDE)"), false},
+         {"magiclamp", QT_TRANSLATE_NOOP("KdeConfigBackend", "Magic Lamp (KDE)"), false}},
+        "minimize");
 }
 
 QVariantList build(const QString &page)
@@ -222,20 +287,29 @@ QVariantList build(const QString &page)
                        QT_TRANSLATE_NOOP("KdeConfigBackend", "Instant is the same as reducing motion"),
                        "kdeglobals", "KDE", "AnimationDurationFactor", "1", animationChoices(), "globals", true),
             }),
+            section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Window animations"), {
+                openCloseAnimationRow(),
+                minimizeAnimationRow(),
+                effect("login", QT_TRANSLATE_NOOP("KdeConfigBackend", "Sign-in transition"),
+                       QT_TRANSLATE_NOOP("KdeConfigBackend", "Smoothly fade from the startup screen into the desktop"), "login", true),
+            }),
+            section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Launch feedback"), launchFeedbackRows()),
             section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Visual effects"), {
                 effect("blur", QT_TRANSLATE_NOOP("KdeConfigBackend", "Blur"), QT_TRANSLATE_NOOP("KdeConfigBackend", "Blur behind translucent surfaces"), "blur", true),
                 effect("contrast", QT_TRANSLATE_NOOP("KdeConfigBackend", "Background contrast"), nullptr, "contrast", true),
-                effect("fade", QT_TRANSLATE_NOOP("KdeConfigBackend", "Fade windows"), QT_TRANSLATE_NOOP("KdeConfigBackend", "Fade windows as they open and close"), "fade", true),
                 effect("slidingpopups", QT_TRANSLATE_NOOP("KdeConfigBackend", "Sliding popups"), nullptr, "slidingpopups", true),
-                effect("squash", QT_TRANSLATE_NOOP("KdeConfigBackend", "Minimize animation"), nullptr, "squash", true),
                 effect("wobblywindows", QT_TRANSLATE_NOOP("KdeConfigBackend", "Wobbly windows"), QT_TRANSLATE_NOOP("KdeConfigBackend", "Windows wobble while being moved"), "wobblywindows", false),
-                effect("magiclamp", QT_TRANSLATE_NOOP("KdeConfigBackend", "Magic lamp"), nullptr, "magiclamp", false),
             }),
             section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Overview"), {
                 effect("overview", QT_TRANSLATE_NOOP("KdeConfigBackend", "Overview"), nullptr, "overview", true),
                 effect("desktopgrid", QT_TRANSLATE_NOOP("KdeConfigBackend", "Desktop grid"), nullptr, "desktopgrid", true),
                 effect("dimscreen", QT_TRANSLATE_NOOP("KdeConfigBackend", "Dim screen for permission prompts"), nullptr, "dimscreen", true),
             }),
+        };
+    }
+    if (page == QLatin1String("launch-feedback")) {
+        return {
+            section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Application launch feedback"), launchFeedbackRows()),
         };
     }
     if (page == QLatin1String("screen-edges")) {
@@ -485,9 +559,8 @@ QVariantList build(const QString &page)
                 effect("dimInactive", QT_TRANSLATE_NOOP("KdeConfigBackend", "Dim inactive windows"), nullptr, "diminactive", false),
                 number("dimStrength", QT_TRANSLATE_NOOP("KdeConfigBackend", "Dimming strength"), nullptr,
                        "kwinrc", "Effect-diminactive", "Strength", 25, 5, 80, 5, "%", "effectcfg:diminactive"),
-                exclusiveEffects("openCloseAnimation", QT_TRANSLATE_NOOP("KdeConfigBackend", "Window open and close animation"), nullptr,
-                                 {{"scale", QT_TRANSLATE_NOOP("KdeConfigBackend", "Scale"), true},
-                                  {"glide", QT_TRANSLATE_NOOP("KdeConfigBackend", "Glide"), false}}),
+                openCloseAnimationRow(),
+                minimizeAnimationRow(),
             }),
         };
     }
@@ -616,6 +689,53 @@ QVariantList iconThemes()
     return out;
 }
 
+// Discover installed KWin scripted effects belonging to an exclusive category
+// (such as toplevel-open-close-animation or minimize) so users can choose
+// between Meo, stock KDE, and any third-party KDE animation themes they install.
+void mergeInstalledExclusiveEffects(Map &row, const QString &category)
+{
+    QVariantList choices = row.value("choices").toList();
+    QVariantList names = row.value("exclusive").toList();
+    QVariantMap defaults = row.value("exclusiveDefaults").toMap();
+
+    QVariant noneOption;
+    if (!choices.isEmpty() && choices.last().toMap().value("value").toString() == QLatin1String("none"))
+        noneOption = choices.takeLast();
+
+    const QString localeName = QLocale::system().name();
+    const QString langPrefix = localeName.section(QLatin1Char('_'), 0, 0);
+
+    for (const QString &root : QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
+                                                         QStringLiteral("kwin/effects"), QStandardPaths::LocateDirectory)) {
+        for (const QString &dirName : QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            QFile metaFile(root + QLatin1Char('/') + dirName + QStringLiteral("/metadata.json"));
+            if (!metaFile.open(QIODevice::ReadOnly))
+                continue;
+            const QJsonObject meta = QJsonDocument::fromJson(metaFile.readAll()).object();
+            if (meta.value(QStringLiteral("X-KWin-Exclusive-Category")).toString() != category)
+                continue;
+            const QJsonObject plugin = meta.value(QStringLiteral("KPlugin")).toObject();
+            const QString id = plugin.value(QStringLiteral("Id")).toString(dirName);
+            if (id.isEmpty() || names.contains(id))
+                continue;
+            QString label = plugin.value(QStringLiteral("Name[") + localeName + QLatin1Char(']')).toString();
+            if (label.isEmpty())
+                label = plugin.value(QStringLiteral("Name[") + langPrefix + QLatin1Char(']')).toString();
+            if (label.isEmpty())
+                label = plugin.value(QStringLiteral("Name")).toString(id);
+            choices.append(Map{{"value", id}, {"label", label}});
+            names.append(id);
+            defaults.insert(id, false);
+        }
+    }
+
+    if (noneOption.isValid())
+        choices.append(noneOption);
+    row.insert("choices", choices);
+    row.insert("exclusive", names);
+    row.insert("exclusiveDefaults", defaults);
+}
+
 // The third-party rounded-corner effect (kwin-effect-rounded-corners).
 bool shapeCornersInstalled()
 {
@@ -655,7 +775,7 @@ KdeConfigBackend::KdeConfigBackend(QObject *parent) : BackendBase(parent)
                             QStringLiteral("device_automounter_kcmrc"), QStringLiteral("kwalletrc"),
                             QStringLiteral("ksplashrc"), QStringLiteral("meo-shellrc"),
                             QStringLiteral("meosystemmonitorrc"), QStringLiteral("kcminputrc"),
-                            QStringLiteral("bluedevilglobalrc")};
+                            QStringLiteral("bluedevilglobalrc"), QStringLiteral("klaunchrc")};
     for (const QString &file : files) {
         auto watcher = KConfigWatcher::create(KSharedConfig::openConfig(file));
         connect(watcher.data(), &KConfigWatcher::configChanged, this, [this] { refresh(); });
@@ -727,6 +847,8 @@ QVariantList KdeConfigBackend::sectionsFor(const QString &pageId) const
                 row.insert("choices", splashThemes());
             else if (row.value("dynamic").toString() == QLatin1String("icon-themes"))
                 row.insert("choices", iconThemes());
+            if (const QString cat = row.value("dynamicExclusiveCategory").toString(); !cat.isEmpty())
+                mergeInstalledExclusiveEffects(row, cat);
             rows.append(row);
         }
         if (rows.isEmpty())
@@ -761,6 +883,15 @@ QVariantList KdeConfigBackend::schema(const QString &pageId) const
                 row.insert("value", static_cast<int>(std::lround(stored / scale)));
             } else if (type == QLatin1String("number")) {
                 row.insert("value", group.readEntry(key, row.value("default").toInt()));
+            } else if (row.value("launchFeedbackMode").toBool()) {
+                const bool busyCursor = config->group(QStringLiteral("FeedbackStyle")).readEntry("BusyCursor", true);
+                const KConfigGroup busy = config->group(QStringLiteral("BusyCursorSettings"));
+                const bool bouncing = busy.readEntry("Bouncing", false);
+                const bool blinking = busy.readEntry("Blinking", false);
+                QString mode = QStringLiteral("none");
+                if (busyCursor)
+                    mode = bouncing ? QStringLiteral("bouncing") : (blinking ? QStringLiteral("blinking") : QStringLiteral("static"));
+                row.insert("value", mode);
             } else if (row.contains("exclusive")) {
                 QString value = QStringLiteral("none");
                 for (const QVariant &name : row.value("exclusive").toList()) {
@@ -834,6 +965,18 @@ void KdeConfigBackend::setValue(const QString &pageId, const QString &rowId, con
             mirrorGroup.writeEntry(mirror.value("key").toString(), static_cast<int>(std::lround(number * mirrorScale)),
                                    KConfig::Notify);
         }
+    } else if (row.value("launchFeedbackMode").toBool()) {
+        const QString mode = value.toString();
+        if (mode != QLatin1String("static") && mode != QLatin1String("bouncing")
+            && mode != QLatin1String("blinking") && mode != QLatin1String("none")) {
+            setError(tr("That option is not supported."));
+            return;
+        }
+        KConfigGroup styleGroup = config->group(QStringLiteral("FeedbackStyle"));
+        KConfigGroup busyGroup = config->group(QStringLiteral("BusyCursorSettings"));
+        styleGroup.writeEntry("BusyCursor", mode != QLatin1String("none"), KConfig::Notify);
+        busyGroup.writeEntry("Bouncing", mode == QLatin1String("bouncing"), KConfig::Notify);
+        busyGroup.writeEntry("Blinking", mode == QLatin1String("blinking"), KConfig::Notify);
     } else if (row.contains("exclusive")) {
         const QString selected = value.toString();
         const QVariantList names = row.value("exclusive").toList();
@@ -861,7 +1004,7 @@ void KdeConfigBackend::setValue(const QString &pageId, const QString &rowId, con
     }
     if (row.value("dynamic").toString() == QLatin1String("splash-themes"))
         group.writeEntry("Engine", value.toString() == QLatin1String("None") ? QStringLiteral("none") : QStringLiteral("KSplashQML"), KConfig::Notify);
-    if (!group.sync()) {
+    if (!config->sync()) {
         setError(tr("The setting could not be saved."));
         return;
     }
@@ -888,7 +1031,11 @@ void KdeConfigBackend::resetPage(const QString &pageId)
             const Map row = rowValue.toMap();
             auto config = KSharedConfig::openConfig(row.value("file").toString());
             KConfigGroup group = config->group(row.value("group").toString());
-            if (row.contains("exclusive")) {
+            if (row.value("launchFeedbackMode").toBool()) {
+                config->group(QStringLiteral("FeedbackStyle")).deleteEntry("BusyCursor", KConfig::Notify);
+                config->group(QStringLiteral("BusyCursorSettings")).deleteEntry("Bouncing", KConfig::Notify);
+                config->group(QStringLiteral("BusyCursorSettings")).deleteEntry("Blinking", KConfig::Notify);
+            } else if (row.contains("exclusive")) {
                 for (const QVariant &name : row.value("exclusive").toList())
                     group.deleteEntry(name.toString() + QStringLiteral("Enabled"), KConfig::Notify);
             } else {
@@ -932,6 +1079,12 @@ void KdeConfigBackend::runHook(const QString &hooks, const QVariant &value)
                                                   QStringLiteral("notifyChange"));
         signal << 3 << 4;
         bus.send(signal);
+    } else if (hook == QLatin1String("launch-feedback")) {
+        auto signal = QDBusMessage::createSignal(QStringLiteral("/KLaunchFeedback"), QStringLiteral("org.kde.KLaunchFeedback"),
+                                                  QStringLiteral("changed"));
+        bus.send(signal);
+        if (kwinRunning())
+            bus.asyncCall(kwinCall(QStringLiteral("/KWin"), QStringLiteral("org.kde.KWin"), QStringLiteral("reconfigure")));
     } else if (hook == QLatin1String("icons")) {
         auto signal = QDBusMessage::createSignal(QStringLiteral("/KGlobalSettings"), QStringLiteral("org.kde.KGlobalSettings"),
                                                   QStringLiteral("notifyChange"));
