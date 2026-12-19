@@ -331,23 +331,87 @@ QVariantList UpdatesBackend::updates() const { return m_updates; }
 QVariantList UpdatesBackend::configuredRepositories() const { return m_configuredRepositories; }
 QString UpdatesBackend::updateChannel() const { return m_updateChannel; }
 QVariantList UpdatesBackend::aurUpdates() const { return m_aurUpdates; }
+QVariantList UpdatesBackend::flatpakUpdates() const { return m_flatpakUpdates; }
+QVariantList UpdatesBackend::firmwareUpdates() const { return m_firmwareUpdates; }
 QString UpdatesBackend::cachedMetadataTimestamp() const { return m_cachedMetadataTimestamp; }
+QString UpdatesBackend::installStatus() const { return m_installStatus; }
+
+QVariantList UpdatesBackend::integratedSources() const
+{
+    QVariantList list;
+    list.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("system")},
+        {QStringLiteral("title"), tr("System & Meo packages")},
+        {QStringLiteral("tool"), orchestratorAvailable() ? QStringLiteral("meo-update + pacman") : QStringLiteral("pacman")},
+        {QStringLiteral("icon"), QStringLiteral("system_update")},
+        {QStringLiteral("available"), pacmanAvailable()},
+        {QStringLiteral("count"), updateCount()},
+        {QStringLiteral("statusText"), !pacmanAvailable()
+                                           ? tr("Not installed")
+                                           : (updateCount() > 0 ? tr("%n update(s) ready", "", updateCount())
+                                                                : tr("Up to date"))},
+    });
+    list.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("flatpak")},
+        {QStringLiteral("title"), tr("Flatpak applications")},
+        {QStringLiteral("tool"), QStringLiteral("flatpak")},
+        {QStringLiteral("icon"), QStringLiteral("apps")},
+        {QStringLiteral("available"), flatpakAvailable()},
+        {QStringLiteral("count"), flatpakUpdateCount()},
+        {QStringLiteral("statusText"), !flatpakAvailable()
+                                           ? tr("Not installed")
+                                           : (flatpakUpdateCount() > 0 ? tr("%n update(s) ready", "", flatpakUpdateCount())
+                                                                       : tr("Up to date"))},
+    });
+    list.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("firmware")},
+        {QStringLiteral("title"), tr("Device firmware")},
+        {QStringLiteral("tool"), QStringLiteral("fwupd")},
+        {QStringLiteral("icon"), QStringLiteral("memory")},
+        {QStringLiteral("available"), fwupdAvailable()},
+        {QStringLiteral("count"), firmwareUpdateCount()},
+        {QStringLiteral("statusText"), !fwupdAvailable()
+                                           ? tr("Not installed")
+                                           : (firmwareUpdateCount() > 0 ? tr("%n update(s) ready", "", firmwareUpdateCount())
+                                                                        : tr("Up to date"))},
+    });
+    list.push_back(QVariantMap{
+        {QStringLiteral("id"), QStringLiteral("aur")},
+        {QStringLiteral("title"), tr("AUR community packages")},
+        {QStringLiteral("tool"), aurHelperAvailable() ? QFileInfo(m_aurHelperPath).fileName() : QStringLiteral("paru / yay")},
+        {QStringLiteral("icon"), QStringLiteral("extension")},
+        {QStringLiteral("available"), aurHelperAvailable()},
+        {QStringLiteral("count"), aurUpdateCount()},
+        {QStringLiteral("statusText"), !aurHelperAvailable()
+                                           ? tr("Not installed")
+                                           : (!m_hasAurSnapshot
+                                                  ? tr("On-demand check")
+                                                  : (aurUpdateCount() > 0 ? tr("%n update(s) ready", "", aurUpdateCount())
+                                                                          : tr("Up to date")))},
+    });
+    return list;
+}
 
 QString UpdatesBackend::summary() const
 {
-    if (!pacmanAvailable()) {
-        return tr("Pacman is not installed");
+    if (!pacmanAvailable() && !flatpakAvailable() && !fwupdAvailable()) {
+        return tr("No supported update tools are installed");
+    }
+    if (m_installing) {
+        return m_installStatus.isEmpty() ? tr("Installing updates…") : m_installStatus;
     }
     if (m_operationActive && !m_checkingAur) {
-        return tr("Reading locally cached package metadata");
+        return m_checkingOnline ? tr("Checking all update sources…")
+                                : tr("Refreshing update status…");
     }
     if (!m_hasNativeSnapshot) {
-        return tr("No local update snapshot is available yet");
+        return tr("Ready to check for updates");
     }
-    if (m_updates.isEmpty()) {
-        return tr("No update candidates in the cached pacman metadata");
+    const int total = totalUpdateCount();
+    if (total == 0) {
+        return tr("You’re up to date");
     }
-    return tr("%n update candidate(s) from cached pacman metadata", "", m_updates.size());
+    return tr("%n update(s) available across your system", "", total);
 }
 
 QString UpdatesBackend::aurSummary() const
@@ -368,14 +432,34 @@ QString UpdatesBackend::aurSummary() const
 }
 
 int UpdatesBackend::updateCount() const { return m_updates.size(); }
+int UpdatesBackend::flatpakUpdateCount() const { return m_flatpakUpdates.size(); }
+int UpdatesBackend::firmwareUpdateCount() const { return m_firmwareUpdates.size(); }
+int UpdatesBackend::totalUpdateCount() const
+{
+    return m_updates.size() + m_flatpakUpdates.size() + m_firmwareUpdates.size() + m_aurUpdates.size();
+}
 int UpdatesBackend::meoUpdateCount() const { return m_meoUpdateCount; }
 int UpdatesBackend::kdeUpdateCount() const { return m_kdeUpdateCount; }
 int UpdatesBackend::systemUpdateCount() const { return m_systemUpdateCount; }
 int UpdatesBackend::customRepositoryUpdateCount() const { return m_customRepositoryUpdateCount; }
 int UpdatesBackend::aurUpdateCount() const { return m_aurUpdates.size(); }
 bool UpdatesBackend::pacmanAvailable() const { return !m_pacmanPath.isEmpty(); }
+bool UpdatesBackend::flatpakAvailable() const { return !m_flatpakPath.isEmpty(); }
+bool UpdatesBackend::fwupdAvailable() const { return !m_fwupdmgrPath.isEmpty(); }
 bool UpdatesBackend::aurHelperAvailable() const { return !m_aurHelperPath.isEmpty(); }
 bool UpdatesBackend::checkingAur() const { return m_checkingAur; }
+bool UpdatesBackend::checkingOnline() const { return m_checkingOnline; }
+bool UpdatesBackend::installing() const { return m_installing; }
+bool UpdatesBackend::canCheckOnline() const
+{
+    return orchestratorAvailable() || flatpakAvailable() || fwupdAvailable() || pacmanAvailable();
+}
+bool UpdatesBackend::canInstallUpdates() const
+{
+    return orchestratorAvailable()
+        || (flatpakAvailable() && !m_flatpakUpdates.isEmpty())
+        || (fwupdAvailable() && !m_firmwareUpdates.isEmpty());
+}
 bool UpdatesBackend::orchestratorAvailable() const { return !m_orchestratorPath.isEmpty(); }
 int UpdatesBackend::orchestratedUpdateCount() const { return m_orchestratedUpdateCount; }
 QString UpdatesBackend::orchestratorCheckedAt() const { return m_orchestratorCheckedAt; }
@@ -398,6 +482,8 @@ void UpdatesBackend::refresh()
     m_candidatePackageNames.clear();
     m_foreignPackageNames.clear();
     m_updates.clear();
+    m_flatpakUpdates.clear();
+    m_firmwareUpdates.clear();
     m_meoUpdateCount = 0;
     m_kdeUpdateCount = 0;
     m_systemUpdateCount = 0;
@@ -405,6 +491,9 @@ void UpdatesBackend::refresh()
     m_orchestratedUpdateCount = 0;
     m_orchestratorCheckedAt.clear();
     m_orchestratorSources.clear();
+    m_checkingAur = false;
+    m_checkingOnline = false;
+    m_installing = false;
     setAvailable(true);
     loadOfficialPackageNames();
     if (orchestratorAvailable()) {
@@ -419,6 +508,84 @@ void UpdatesBackend::refresh()
     }
     setConfiguredRepositoryNames({}, false);
     startStage(Stage::NativeUpdates, m_pacmanPath, {QStringLiteral("-Qu")});
+}
+
+void UpdatesBackend::checkAllUpdates()
+{
+    if (m_operationActive) {
+        return;
+    }
+    updateRuntimeAvailability();
+    loadOfficialPackageNames();
+    updateCachedMetadataTimestamp();
+    clearError();
+    m_installStatus.clear();
+    if (!canCheckOnline()) {
+        setError(tr("No supported update tools are installed."));
+        Q_EMIT changed();
+        return;
+    }
+    m_updates.clear();
+    m_flatpakUpdates.clear();
+    m_firmwareUpdates.clear();
+    m_candidatePackageNames.clear();
+    m_foreignPackageNames.clear();
+    m_meoUpdateCount = 0;
+    m_kdeUpdateCount = 0;
+    m_systemUpdateCount = 0;
+    m_customRepositoryUpdateCount = 0;
+    m_checkingAur = false;
+    m_checkingOnline = true;
+    m_installing = false;
+    if (orchestratorAvailable()) {
+        startStage(Stage::OrchestratorCheck, m_orchestratorPath, {QStringLiteral("check")}, 90000);
+        return;
+    }
+    if (!m_pacmanConfPath.isEmpty()) {
+        startStage(Stage::ConfiguredRepositories, m_pacmanConfPath, {QStringLiteral("--repo-list")});
+        return;
+    }
+    if (pacmanAvailable()) {
+        setConfiguredRepositoryNames({}, false);
+        startStage(Stage::NativeUpdates, m_pacmanPath, {QStringLiteral("-Qu")});
+        return;
+    }
+    advanceAfterNativeUpdates();
+}
+
+void UpdatesBackend::installAllUpdates()
+{
+    if (m_operationActive) {
+        return;
+    }
+    updateRuntimeAvailability();
+    clearError();
+    if (!canInstallUpdates()) {
+        setError(tr("Unified update installation requires meo-update (OmniStore), Flatpak, or fwupd."));
+        Q_EMIT changed();
+        return;
+    }
+    m_installing = true;
+    m_checkingAur = false;
+    m_checkingOnline = false;
+    if (orchestratorAvailable()) {
+        m_installStatus = tr("Installing system and application updates via meo-update…");
+        startStage(Stage::InstallUnified, m_orchestratorPath, {QStringLiteral("apply")}, 900000);
+        return;
+    }
+    if (flatpakAvailable() && !m_flatpakUpdates.isEmpty()) {
+        m_installStatus = tr("Updating Flatpak applications…");
+        startStage(Stage::InstallFlatpak, m_flatpakPath, {QStringLiteral("update"), QStringLiteral("-y"), QStringLiteral("--noninteractive")}, 600000);
+        return;
+    }
+    if (fwupdAvailable() && !m_firmwareUpdates.isEmpty()) {
+        m_installStatus = tr("Installing device firmware updates…");
+        startStage(Stage::InstallFirmware, m_fwupdmgrPath, {QStringLiteral("update"), QStringLiteral("-y")}, 600000);
+        return;
+    }
+    m_installing = false;
+    m_installStatus = tr("No installable updates are pending.");
+    Q_EMIT changed();
 }
 
 void UpdatesBackend::refreshAurUpdates()
@@ -446,14 +613,18 @@ void UpdatesBackend::updateRuntimeAvailability()
     const QString yay = QStandardPaths::findExecutable(QStringLiteral("yay"));
     const QString aurHelper = !paru.isEmpty() ? paru : yay;
     const QString orchestrator = QStandardPaths::findExecutable(QStringLiteral("meo-update"));
+    const QString flatpak = QStandardPaths::findExecutable(QStringLiteral("flatpak"));
+    const QString fwupdmgr = QStandardPaths::findExecutable(QStringLiteral("fwupdmgr"));
     if (m_pacmanPath == pacman && m_pacmanConfPath == pacmanConf && m_aurHelperPath == aurHelper
-        && m_orchestratorPath == orchestrator) {
+        && m_orchestratorPath == orchestrator && m_flatpakPath == flatpak && m_fwupdmgrPath == fwupdmgr) {
         return;
     }
     m_pacmanPath = pacman;
     m_pacmanConfPath = pacmanConf;
     m_aurHelperPath = aurHelper;
     m_orchestratorPath = orchestrator;
+    m_flatpakPath = flatpak;
+    m_fwupdmgrPath = fwupdmgr;
     Q_EMIT changed();
 }
 
@@ -511,7 +682,7 @@ void UpdatesBackend::updateCachedMetadataTimestamp()
     Q_EMIT changed();
 }
 
-void UpdatesBackend::startStage(const Stage stage, const QString &program, const QStringList &arguments)
+void UpdatesBackend::startStage(const Stage stage, const QString &program, const QStringList &arguments, const int timeoutMs)
 {
     m_stage = stage;
     m_standardOutput.clear();
@@ -521,7 +692,91 @@ void UpdatesBackend::startStage(const Stage stage, const QString &program, const
     m_process->setProgram(program);
     m_process->setArguments(arguments);
     m_process->start();
-    m_timeoutTimer->start(kStageTimeoutMs);
+    m_timeoutTimer->start(timeoutMs > 0 ? timeoutMs : kStageTimeoutMs);
+    Q_EMIT changed();
+}
+
+void UpdatesBackend::advanceAfterNativeUpdates()
+{
+    if (flatpakAvailable()) {
+        startStage(Stage::FlatpakUpdates, m_flatpakPath,
+                   {QStringLiteral("remote-ls"), QStringLiteral("--updates"),
+                    QStringLiteral("--columns=application,name,version,branch")},
+                   30000);
+        return;
+    }
+    advanceAfterFlatpakUpdates();
+}
+
+void UpdatesBackend::advanceAfterFlatpakUpdates()
+{
+    if (fwupdAvailable()) {
+        startStage(Stage::FirmwareUpdates, m_fwupdmgrPath,
+                   {QStringLiteral("get-updates"), QStringLiteral("--json")},
+                   30000);
+        return;
+    }
+    completeOperation();
+}
+
+void UpdatesBackend::applyFlatpakUpdates()
+{
+    QVariantList next;
+    const auto lines = QString::fromUtf8(m_standardOutput).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (const QString &line : lines) {
+        const auto parts = line.split(QLatin1Char('\t'));
+        if (parts.isEmpty())
+            continue;
+        const QString appId = safeText(parts.value(0), 256);
+        if (appId.isEmpty())
+            continue;
+        const QString name = safeText(parts.value(1), 256);
+        const QString version = safeText(parts.value(2), 128);
+        const QString branch = safeText(parts.value(3), 64);
+        next.push_back(QVariantMap{
+            {QStringLiteral("name"), name.isEmpty() ? appId : name},
+            {QStringLiteral("appId"), appId},
+            {QStringLiteral("installedVersion"), tr("Installed")},
+            {QStringLiteral("availableVersion"), !version.isEmpty() ? version : (!branch.isEmpty() ? branch : tr("Update available"))},
+            {QStringLiteral("repository"), QStringLiteral("Flatpak")},
+            {QStringLiteral("family"), QStringLiteral("flatpak")},
+            {QStringLiteral("source"), tr("Flatpak")},
+        });
+        if (next.size() >= kMaximumUpdates)
+            break;
+    }
+    m_flatpakUpdates = std::move(next);
+    Q_EMIT changed();
+}
+
+void UpdatesBackend::applyFirmwareUpdates()
+{
+    QVariantList next;
+    QJsonParseError err{};
+    const QJsonDocument doc = QJsonDocument::fromJson(m_standardOutput, &err);
+    if (err.error == QJsonParseError::NoError && doc.isObject()) {
+        const QJsonArray devices = doc.object().value(QStringLiteral("Devices")).toArray();
+        for (const QJsonValue &devVal : devices) {
+            const QJsonObject dev = devVal.toObject();
+            const QString devName = safeText(dev.value(QStringLiteral("Name")).toString(), 256);
+            const QString installed = safeText(dev.value(QStringLiteral("Version")).toString(), 128);
+            const QJsonArray releases = dev.value(QStringLiteral("Releases")).toArray();
+            if (releases.isEmpty() || devName.isEmpty())
+                continue;
+            const QString available = safeText(releases.first().toObject().value(QStringLiteral("Version")).toString(), 128);
+            next.push_back(QVariantMap{
+                {QStringLiteral("name"), devName},
+                {QStringLiteral("installedVersion"), installed.isEmpty() ? tr("Current") : installed},
+                {QStringLiteral("availableVersion"), available.isEmpty() ? tr("Update available") : available},
+                {QStringLiteral("repository"), QStringLiteral("LVFS / fwupd")},
+                {QStringLiteral("family"), QStringLiteral("firmware")},
+                {QStringLiteral("source"), tr("Firmware (fwupd)")},
+            });
+            if (next.size() >= kMaximumUpdates)
+                break;
+        }
+    }
+    m_firmwareUpdates = std::move(next);
     Q_EMIT changed();
 }
 
@@ -540,6 +795,11 @@ void UpdatesBackend::finishStage(const int exitCode, const QProcess::ExitStatus 
     }
 
     const QByteArray output = m_standardOutput;
+    if (m_stage == Stage::OrchestratorCheck) {
+        updateCachedMetadataTimestamp();
+        startStage(Stage::SharedState, m_orchestratorPath, {QStringLiteral("status")});
+        return;
+    }
     if (m_stage == Stage::SharedState) {
         if (exitCode == 0) {
             const QVariantMap shared = SystemUpdatesContract::parseSharedUpdateState(output);
@@ -613,7 +873,7 @@ void UpdatesBackend::finishStage(const int exitCode, const QProcess::ExitStatus 
         m_foreignPackageNames = parsedForeignPackages();
         if (m_candidatePackageNames.isEmpty()) {
             applyNativeUpdates();
-            completeOperation();
+            advanceAfterNativeUpdates();
             return;
         }
         startStage(Stage::SyncInformation, m_pacmanPath,
@@ -626,7 +886,35 @@ void UpdatesBackend::finishStage(const int exitCode, const QProcess::ExitStatus 
         // non-zero code. Keep its update record, label it from the local
         // foreign list, and never fabricate a repository name.
         applyNativeUpdates();
+        advanceAfterNativeUpdates();
+        return;
+    }
+
+    if (m_stage == Stage::FlatpakUpdates) {
+        if (exitCode == 0) {
+            applyFlatpakUpdates();
+        }
+        advanceAfterFlatpakUpdates();
+        return;
+    }
+
+    if (m_stage == Stage::FirmwareUpdates) {
+        if (exitCode == 0) {
+            applyFirmwareUpdates();
+        }
         completeOperation();
+        return;
+    }
+
+    if (m_stage == Stage::InstallUnified || m_stage == Stage::InstallFlatpak || m_stage == Stage::InstallFirmware) {
+        if (exitCode != 0) {
+            m_installStatus.clear();
+            finishWithError(tr("Installing updates did not complete. Check details in OmniStore or system logs."));
+            return;
+        }
+        m_installStatus = tr("Updates installed successfully.");
+        completeOperation();
+        refresh();
         return;
     }
 
@@ -648,6 +936,8 @@ void UpdatesBackend::finishWithError(const QString &message)
     m_timeoutTimer->stop();
     m_operationActive = false;
     m_checkingAur = false;
+    m_checkingOnline = false;
+    m_installing = false;
     m_stage = Stage::Idle;
     setBusy(false);
     setError(message);
@@ -785,6 +1075,8 @@ void UpdatesBackend::completeOperation()
     m_timeoutTimer->stop();
     m_operationActive = false;
     m_checkingAur = false;
+    m_checkingOnline = false;
+    m_installing = false;
     m_stage = Stage::Idle;
     setBusy(false);
     clearError();

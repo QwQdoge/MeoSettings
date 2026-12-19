@@ -47,18 +47,31 @@ class UpdatesBackend final : public BackendBase
     Q_PROPERTY(QVariantList configuredRepositories READ configuredRepositories NOTIFY changed)
     Q_PROPERTY(QString updateChannel READ updateChannel NOTIFY changed)
     Q_PROPERTY(QVariantList aurUpdates READ aurUpdates NOTIFY changed)
+    Q_PROPERTY(QVariantList flatpakUpdates READ flatpakUpdates NOTIFY changed)
+    Q_PROPERTY(QVariantList firmwareUpdates READ firmwareUpdates NOTIFY changed)
+    Q_PROPERTY(QVariantList integratedSources READ integratedSources NOTIFY changed)
     Q_PROPERTY(QString cachedMetadataTimestamp READ cachedMetadataTimestamp NOTIFY changed)
     Q_PROPERTY(QString summary READ summary NOTIFY changed)
     Q_PROPERTY(QString aurSummary READ aurSummary NOTIFY changed)
+    Q_PROPERTY(QString installStatus READ installStatus NOTIFY changed)
     Q_PROPERTY(int updateCount READ updateCount NOTIFY changed)
+    Q_PROPERTY(int flatpakUpdateCount READ flatpakUpdateCount NOTIFY changed)
+    Q_PROPERTY(int firmwareUpdateCount READ firmwareUpdateCount NOTIFY changed)
+    Q_PROPERTY(int totalUpdateCount READ totalUpdateCount NOTIFY changed)
     Q_PROPERTY(int meoUpdateCount READ meoUpdateCount NOTIFY changed)
     Q_PROPERTY(int kdeUpdateCount READ kdeUpdateCount NOTIFY changed)
     Q_PROPERTY(int systemUpdateCount READ systemUpdateCount NOTIFY changed)
     Q_PROPERTY(int customRepositoryUpdateCount READ customRepositoryUpdateCount NOTIFY changed)
     Q_PROPERTY(int aurUpdateCount READ aurUpdateCount NOTIFY changed)
     Q_PROPERTY(bool pacmanAvailable READ pacmanAvailable NOTIFY changed)
+    Q_PROPERTY(bool flatpakAvailable READ flatpakAvailable NOTIFY changed)
+    Q_PROPERTY(bool fwupdAvailable READ fwupdAvailable NOTIFY changed)
     Q_PROPERTY(bool aurHelperAvailable READ aurHelperAvailable NOTIFY changed)
     Q_PROPERTY(bool checkingAur READ checkingAur NOTIFY changed)
+    Q_PROPERTY(bool checkingOnline READ checkingOnline NOTIFY changed)
+    Q_PROPERTY(bool installing READ installing NOTIFY changed)
+    Q_PROPERTY(bool canCheckOnline READ canCheckOnline NOTIFY changed)
+    Q_PROPERTY(bool canInstallUpdates READ canInstallUpdates NOTIFY changed)
     Q_PROPERTY(bool orchestratorAvailable READ orchestratorAvailable NOTIFY changed)
     Q_PROPERTY(int orchestratedUpdateCount READ orchestratedUpdateCount NOTIFY changed)
     Q_PROPERTY(QString orchestratorCheckedAt READ orchestratorCheckedAt NOTIFY changed)
@@ -72,28 +85,43 @@ public:
     QVariantList configuredRepositories() const;
     QString updateChannel() const;
     QVariantList aurUpdates() const;
+    QVariantList flatpakUpdates() const;
+    QVariantList firmwareUpdates() const;
+    QVariantList integratedSources() const;
     QString cachedMetadataTimestamp() const;
     QString summary() const;
     QString aurSummary() const;
+    QString installStatus() const;
     int updateCount() const;
+    int flatpakUpdateCount() const;
+    int firmwareUpdateCount() const;
+    int totalUpdateCount() const;
     int meoUpdateCount() const;
     int kdeUpdateCount() const;
     int systemUpdateCount() const;
     int customRepositoryUpdateCount() const;
     int aurUpdateCount() const;
     bool pacmanAvailable() const;
+    bool flatpakAvailable() const;
+    bool fwupdAvailable() const;
     bool aurHelperAvailable() const;
     bool checkingAur() const;
+    bool checkingOnline() const;
+    bool installing() const;
+    bool canCheckOnline() const;
+    bool canInstallUpdates() const;
     bool orchestratorAvailable() const;
     int orchestratedUpdateCount() const;
     QString orchestratorCheckedAt() const;
     QVariantList orchestratorSources() const;
 
-    /// Reads the local package and sync databases only.
+    /// Reads local package/Flatpak/firmware update state.
     Q_INVOKABLE void refresh();
+    /// Runs an explicit online check across unified updater, Flatpak and fwupd.
+    Q_INVOKABLE void checkAllUpdates();
+    /// Applies available updates through meo-update / Flatpak / fwupd.
+    Q_INVOKABLE void installAllUpdates();
     /// Explicitly asks the configured AUR helper to query upgrade candidates.
-    /// This has no package mutation but can contact the helper's configured
-    /// remote service, so it never runs automatically.
     Q_INVOKABLE void refreshAurUpdates();
 
 Q_SIGNALS:
@@ -102,19 +130,29 @@ Q_SIGNALS:
 private:
     enum class Stage {
         Idle,
+        OrchestratorCheck,
         SharedState,
         ConfiguredRepositories,
         NativeUpdates,
         ForeignPackages,
         SyncInformation,
+        FlatpakUpdates,
+        FirmwareUpdates,
         AurUpdates,
+        InstallUnified,
+        InstallFlatpak,
+        InstallFirmware,
     };
 
     void updateRuntimeAvailability();
     void loadOfficialPackageNames();
     void setConfiguredRepositoryNames(const QStringList &names, bool resolved = true);
     void updateCachedMetadataTimestamp();
-    void startStage(Stage stage, const QString &program, const QStringList &arguments);
+    void startStage(Stage stage, const QString &program, const QStringList &arguments, int timeoutMs = 15000);
+    void advanceAfterNativeUpdates();
+    void advanceAfterFlatpakUpdates();
+    void applyFlatpakUpdates();
+    void applyFirmwareUpdates();
     void finishStage(int exitCode, QProcess::ExitStatus exitStatus);
     void finishWithError(const QString &message);
     void captureStandardOutput();
@@ -132,15 +170,22 @@ private:
     QString m_pacmanConfPath;
     QString m_aurHelperPath;
     QString m_orchestratorPath;
+    QString m_flatpakPath;
+    QString m_fwupdmgrPath;
     Stage m_stage = Stage::Idle;
     bool m_operationActive = false;
     bool m_checkingAur = false;
+    bool m_checkingOnline = false;
+    bool m_installing = false;
     bool m_hasNativeSnapshot = false;
     bool m_hasAurSnapshot = false;
     QVariantList m_updates;
     QVariantList m_configuredRepositories;
     QString m_updateChannel = QStringLiteral("unconfigured");
     QVariantList m_aurUpdates;
+    QVariantList m_flatpakUpdates;
+    QVariantList m_firmwareUpdates;
+    QString m_installStatus;
     QStringList m_candidatePackageNames;
     QStringList m_foreignPackageNames;
     QStringList m_officialPackageNames;
