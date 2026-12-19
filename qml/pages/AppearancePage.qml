@@ -32,13 +32,13 @@ Item {
         }
     }
     readonly property var styleSections: [
-        { "id": "shell-surfaces", "title": qsTr("Shape and transparency"), "subtitle": qsTr("Corner roundness, translucency and blur of panels, popups and Meo apps") },
-        { "id": "window-appearance", "title": qsTr("Windows & animations"), "subtitle": qsTr("Window corners, title bar, shadows, transparency, and Meo / KDE / installed open and minimize animations") },
+        { "id": "shell-surfaces", "title": qsTr("Surfaces & transparency"), "subtitle": qsTr("Corner roundness, translucency, and frosted blur for panels and popups") },
+        { "id": "window-appearance", "title": qsTr("Windows & animations"), "subtitle": qsTr("Window corners, title bar, shadows, transparency, and open/minimize animations") },
         { "id": "application-style", "title": qsTr("Application style"), "subtitle": qsTr("Toolbar labels and icons in applications") },
-        { "id": "icons", "title": qsTr("System icon theme"), "subtitle": qsTr("Icons used by applications and the workspace") },
+        { "id": "icons", "title": qsTr("System icons"), "subtitle": qsTr("System icon theme used by apps and workspace") },
         { "id": "window-decorations", "title": qsTr("Window decorations"), "subtitle": qsTr("Title-bar buttons and window borders") },
-        { "id": "welcome-screen", "title": qsTr("Welcome screen"), "subtitle": qsTr("Animation shown while the session starts") },
-        { "id": "sound-theme", "title": qsTr("Sound theme"), "subtitle": qsTr("Notification and desktop event sounds") }
+        { "id": "welcome-screen", "title": qsTr("Startup screen"), "subtitle": qsTr("Animation shown while the session starts") },
+        { "id": "sound-theme", "title": qsTr("System sounds"), "subtitle": qsTr("Notification and desktop event sounds") }
     ]
     // Preset seeds for the manual dynamic-color source. Meo still derives the
     // complete Material color scheme from the chosen seed.
@@ -281,7 +281,7 @@ Item {
 
         MeoBanner { width: parent.width; visible: AppearanceBackend.error !== ""; title: qsTr("Appearance needs attention"); text: AppearanceBackend.error; tone: "error" }
         MeoText { width: parent.width; visible: AppearanceBackend.status !== ""; text: AppearanceBackend.status; wrapMode: Text.WordWrap }
-        MeoText { width: parent.width; text: qsTr("Theme & color"); typeRole: "title"; typeSize: "small"; emphasized: true; color: MeoTheme.contentOnSurface }
+        MeoText { width: parent.width; text: qsTr("Theme"); typeRole: "title"; typeSize: "small"; emphasized: true; color: MeoTheme.contentOnSurface }
 
         MeoCard {
             width: parent.width
@@ -450,8 +450,8 @@ Item {
 
         MeoSettingsGroup {
             width: parent.width
-            title: qsTr("Personalization")
-            subtitle: qsTr("Pointer style, app icons, blur, wallpaper, and window motion.")
+            title: qsTr("Style")
+            subtitle: qsTr("Pointer, app icons, blur, wallpaper, and animations.")
             model: root.meoConfigurationRows
             onRowActivated: (index, row) => {
                 if (row.id === "application-icons")
@@ -473,8 +473,8 @@ Item {
 
         MeoSettingsGroup {
             width: parent.width
-            title: qsTr("More appearance")
-            subtitle: qsTr("Cursors, fonts, and platform theme compatibility.")
+            title: qsTr("System appearance")
+            subtitle: qsTr("Cursors, fonts, and platform theme settings.")
             model: root.kdeAppearanceRows
             onRowActivated: (index, row) => {
                 if (row.enabled && row.route)
@@ -485,7 +485,7 @@ Item {
         Row {
             spacing: MeoTheme.space8
             MeoButton {
-                text: root.showFineTuning ? qsTr("Hide detailed window & style options") : qsTr("Detailed window & style options")
+                text: root.showFineTuning ? qsTr("Hide advanced style options") : qsTr("Advanced style options")
                 type: "tonal"
                 size: "s"
                 icon.name: root.showFineTuning ? "expand_less" : "tune"

@@ -543,8 +543,8 @@ QVariantList build(const QString &page)
                        "kwinrc", "Round-Corners", "UseNativeDecorationShadows", true,
                        "effectcfg:kwin4_effect_shapecorners", true)),
             }),
-            section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Window transparency"), {
-                effect("translucency", QT_TRANSLATE_NOOP("KdeConfigBackend", "Window transparency"),
+            section(QT_TRANSLATE_NOOP("KdeConfigBackend", "Transparency"), {
+                effect("translucency", QT_TRANSLATE_NOOP("KdeConfigBackend", "Enable window transparency"),
                        QT_TRANSLATE_NOOP("KdeConfigBackend", "Make windows translucent in the situations below"), "translucency", false),
                 number("inactiveOpacity", QT_TRANSLATE_NOOP("KdeConfigBackend", "Inactive windows"), nullptr,
                        "kwinrc", "Effect-translucency", "Inactive", 100, 40, 100, 5, "%", "effectcfg:translucency"),
@@ -576,8 +576,8 @@ QVariantList build(const QString &page)
                 number("transparencyLevel", QT_TRANSLATE_NOOP("KdeConfigBackend", "Transparency level"),
                        QT_TRANSLATE_NOOP("KdeConfigBackend", "How see-through translucent surfaces are; 100% is the Meo design"),
                        "meo-shellrc", "Appearance", "TransparencyLevel", 100, 25, 200, 5, "%"),
-                toggle("surfaceBlur", QT_TRANSLATE_NOOP("KdeConfigBackend", "Blur behind surfaces"),
-                       QT_TRANSLATE_NOOP("KdeConfigBackend", "Frosted-glass look; needs translucent surfaces"),
+                toggle("surfaceBlur", QT_TRANSLATE_NOOP("KdeConfigBackend", "Frosted blur"),
+                       QT_TRANSLATE_NOOP("KdeConfigBackend", "Soft blur behind Meo popups and the bottom Shelf; needs translucent surfaces"),
                        "meo-shellrc", "Appearance", "SurfaceBlur", true),
             }),
         };
