@@ -7,9 +7,10 @@ Item {
     id: root
     property var navigateTo: function(route) {}
     property var rootMetrics: null
+    property string focusSection: ""
 
     property string activeTab: "configs" // "configs" | "systemd"
-    property string selectedConfigId: "pacman.conf"
+    property string selectedConfigId: ""
     property var fields: ({})
     property string rawText: ""
     property bool showRawEditor: false
@@ -23,13 +24,22 @@ Item {
         for (let i = 0; i < list.length; ++i)
             if (list[i].id === selectedConfigId)
                 return list[i]
-        return ({})
+        return list.length > 0 ? list[0] : ({})
+    }
+
+    readonly property var activeSections: {
+        ConfigBackend.revision
+        return ConfigBackend.schemaSections(selectedConfigId) || []
     }
 
     function loadConfig(id) {
-        selectedConfigId = id
-        fields = Object.assign({}, ConfigBackend.readFields(id))
-        rawText = ConfigBackend.read(id).content || ""
+        const list = ConfigBackend.configurations || []
+        let target = id
+        if (!target && list.length > 0)
+            target = list[0].id
+        selectedConfigId = target
+        fields = Object.assign({}, ConfigBackend.readFields(target))
+        rawText = ConfigBackend.read(target).content || ""
     }
 
     function updateField(key, val) {
@@ -37,6 +47,57 @@ Item {
         next[key] = val
         fields = next
         rawText = ConfigBackend.composeFromFields(selectedConfigId, fields)
+    }
+
+    function rowModelForSection(section) {
+        const out = []
+        const list = section.fields || []
+        for (let i = 0; i < list.length; ++i) {
+            const f = list[i]
+            if (f.type === "text")
+                continue
+            const item = {
+                "id": f.key,
+                "title": f.label || f.key,
+                "subtitle": f.description || "",
+                "icon": f.icon || "tune",
+                "tone": i % 3 === 0 ? "primary" : (i % 3 === 1 ? "secondary" : "tertiary")
+            }
+            const val = root.fields[f.key] !== undefined ? root.fields[f.key] : f.default
+            if (f.type === "toggle") {
+                item.trailingKind = "toggle"
+                item.checked = val === true
+            } else if (f.type === "slider") {
+                item.trailingKind = "slider"
+                item.from = f.min !== undefined ? f.min : 0
+                item.to = f.max !== undefined ? f.max : 100
+                item.stepSize = f.step !== undefined ? f.step : 1
+                item.value = Number(val !== undefined ? val : item.from)
+                item.valueSuffix = f.suffix || ""
+            } else if (f.type === "choice") {
+                item.trailingKind = "dropdown"
+                item.options = f.options || []
+                let idx = 0
+                for (let j = 0; j < item.options.length; ++j) {
+                    if (String(item.options[j].value) === String(val)) {
+                        idx = j
+                        break
+                    }
+                }
+                item.currentIndex = idx
+            }
+            out.push(item)
+        }
+        return out
+    }
+
+    function textFieldsForSection(section) {
+        const out = []
+        const list = section.fields || []
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].type === "text")
+                out.push(list[i])
+        return out
     }
 
     readonly property var filteredUnits: {
@@ -65,7 +126,7 @@ Item {
     }
 
     Component.onCompleted: {
-        loadConfig("pacman.conf")
+        loadConfig(focusSection || "")
     }
 
     ApplyToast { id: toast }
@@ -75,9 +136,8 @@ Item {
         anchors.fill: parent
         metricsOverride: root.rootMetrics
         title: qsTr("System Config & Services")
-        subtitle: qsTr("Manage Pacman, GRUB, AUR helpers, OmniStore sources, NVIDIA options, and systemd services with backup and rollback.")
+        subtitle: qsTr("Schema-driven configuration manager (meo-config/v1) and systemd service control with automatic backups.")
 
-        // Top tab switcher
         Row {
             spacing: MeoTheme.space8
             MeoButton {
@@ -96,6 +156,17 @@ Item {
                         ConfigBackend.refreshSystemdUnits(ConfigBackend.systemdScope)
                 }
             }
+            MeoButton {
+                text: qsTr("Reload schemas")
+                type: "text"
+                icon.name: "refresh"
+                visible: root.activeTab === "configs"
+                onClicked: {
+                    ConfigBackend.reloadSchemas()
+                    root.loadConfig(root.selectedConfigId)
+                    toast.show(qsTr("Reloaded installed meo-config/v1 schemas"))
+                }
+            }
         }
 
         MeoBanner {
@@ -107,7 +178,7 @@ Item {
             tone: "error"
         }
 
-        // ==================== TAB 1: UNIFIED CONFIG MANAGER ====================
+        // ==================== TAB 1: DYNAMIC SCHEMA CONFIG ENGINE ====================
         Column {
             width: parent.width
             visible: root.activeTab === "configs"
@@ -129,7 +200,6 @@ Item {
                 }
             }
 
-            // Config header card
             MeoCard {
                 width: parent.width
                 type: "elevated"
@@ -155,109 +225,66 @@ Item {
                 }
             }
 
-            // Structured graphical controls per config provider
-            MeoSettingsGroup {
+            // Explicitly state when a schema format is unsupported
+            MeoBanner {
                 width: parent.width
-                visible: root.selectedConfigId === "pacman.conf"
-                title: qsTr("Pacman options")
-                model: [
-                    { "id": "multilib", "title": qsTr("Enable [multilib] repository"), "subtitle": qsTr("Required for Steam and 32-bit gaming libraries"), "icon": "sports_esports", "tone": "primary", "trailingKind": "toggle", "checked": root.fields.multilib === true },
-                    { "id": "color", "title": qsTr("Color output"), "subtitle": qsTr("Highlight package names and progress in terminal"), "icon": "palette", "tone": "secondary", "trailingKind": "toggle", "checked": root.fields.color === true },
-                    { "id": "verbosePkgLists", "title": qsTr("Verbose package lists"), "subtitle": qsTr("Show old/new versions in a clean table"), "icon": "list", "tone": "neutral", "trailingKind": "toggle", "checked": root.fields.verbosePkgLists === true },
-                    { "id": "iLoveCandy", "title": qsTr("Pac-Man progress bar (ILoveCandy)"), "subtitle": qsTr("Classic Pac-Man progress indicator"), "icon": "auto_awesome", "tone": "tertiary", "trailingKind": "toggle", "checked": root.fields.iLoveCandy === true },
-                    { "id": "parallelDownloads", "title": qsTr("Parallel downloads"), "subtitle": qsTr("Number of concurrent package downloads"), "icon": "download", "tone": "primary", "trailingKind": "slider", "from": 1, "to": 16, "stepSize": 1, "value": root.fields.parallelDownloads || 5 }
-                ]
-                onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-                onRowSliderMoved: (index, value, row) => root.updateField(row.id, Math.round(value))
+                visible: root.selectedConfigMeta.supported === false
+                title: qsTr("Graphical editing is not supported for this configuration")
+                text: root.selectedConfigMeta.unsupportedReason || qsTr("This schema format is not supported by the current engine.")
+                icon: "warning"
+                tone: "warning"
             }
 
-            Column {
-                width: parent.width
-                visible: root.selectedConfigId === "grub.default"
-                spacing: MeoTheme.space12
-                MeoSettingsGroup {
+            // Dynamic sections generated directly from meo-config/v1 JSON schemas
+            Repeater {
+                model: root.selectedConfigMeta.supported !== false ? root.activeSections : []
+                delegate: Column {
+                    id: secBlock
+                    required property var modelData
+                    readonly property var groupRows: root.rowModelForSection(modelData)
+                    readonly property var textFields: root.textFieldsForSection(modelData)
                     width: parent.width
-                    title: qsTr("GRUB boot timeout")
-                    model: [
-                        { "id": "grubTimeout", "title": qsTr("Menu timeout"), "subtitle": qsTr("Seconds to wait before booting the default entry (0 skips menu)"), "icon": "timer", "tone": "primary", "trailingKind": "slider", "from": 0, "to": 30, "stepSize": 1, "value": root.fields.grubTimeout !== undefined ? root.fields.grubTimeout : 5, "valueSuffix": " s" }
-                    ]
-                    onRowSliderMoved: (index, value, row) => root.updateField("grubTimeout", Math.round(value))
-                }
-                MeoCard {
-                    width: parent.width
-                    type: "elevated"
-                    Column {
+                    spacing: MeoTheme.space12
+
+                    MeoSettingsGroup {
                         width: parent.width
-                        spacing: MeoTheme.space12
-                        MeoTextField {
-                            width: parent.width
-                            label: qsTr("Default boot entry (GRUB_DEFAULT)")
-                            text: String(root.fields.grubDefault || "0")
-                            onTextEdited: root.updateField("grubDefault", text)
+                        visible: secBlock.groupRows.length > 0
+                        title: secBlock.modelData.title || ""
+                        model: secBlock.groupRows
+                        onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
+                        onRowSliderMoved: (index, value, row) => root.updateField(row.id, Math.round(value))
+                        onRowDropdownSelected: (index, optionIndex, value, row) => {
+                            if (row.options && optionIndex >= 0 && optionIndex < row.options.length)
+                                root.updateField(row.id, String(row.options[optionIndex].value))
                         }
-                        MeoTextField {
+                    }
+
+                    MeoCard {
+                        width: parent.width
+                        visible: secBlock.textFields.length > 0
+                        type: "elevated"
+                        Column {
                             width: parent.width
-                            label: qsTr("Kernel parameters (GRUB_CMDLINE_LINUX_DEFAULT)")
-                            text: String(root.fields.cmdlineDefault || "")
-                            onTextEdited: root.updateField("cmdlineDefault", text)
+                            spacing: MeoTheme.space12
+                            Repeater {
+                                model: secBlock.textFields
+                                delegate: MeoTextField {
+                                    required property var modelData
+                                    width: parent.width
+                                    label: modelData.label || modelData.key
+                                    supportingText: modelData.description || ""
+                                    text: String(root.fields[modelData.key] !== undefined ? root.fields[modelData.key] : (modelData.default || ""))
+                                    onTextEdited: root.updateField(modelData.key, text)
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            MeoSettingsGroup {
-                width: parent.width
-                visible: root.selectedConfigId === "paru.conf"
-                title: qsTr("Paru AUR helper options")
-                model: [
-                    { "id": "bottomUp", "title": qsTr("Bottom-up search results"), "subtitle": qsTr("Show closest matches at the bottom near the prompt"), "icon": "sort", "tone": "primary", "trailingKind": "toggle", "checked": root.fields.bottomUp === true },
-                    { "id": "sudoLoop", "title": qsTr("Keep sudo alive (SudoLoop)"), "subtitle": qsTr("Avoid repeated password prompts during long AUR builds"), "icon": "lock_open", "tone": "secondary", "trailingKind": "toggle", "checked": root.fields.sudoLoop === true },
-                    { "id": "cleanAfter", "title": qsTr("Clean build files after install"), "subtitle": qsTr("Remove temporary source files once built"), "icon": "cleaning_services", "tone": "tertiary", "trailingKind": "toggle", "checked": root.fields.cleanAfter === true },
-                    { "id": "devel", "title": qsTr("Check -git / development packages"), "subtitle": qsTr("Include VCS packages during updates"), "icon": "code", "tone": "neutral", "trailingKind": "toggle", "checked": root.fields.devel === true }
-                ]
-                onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-            }
-
-            MeoSettingsGroup {
-                width: parent.width
-                visible: root.selectedConfigId === "yay.json"
-                title: qsTr("Yay AUR helper options")
-                model: [
-                    { "id": "bottomup", "title": qsTr("Bottom-up search results"), "subtitle": qsTr("Show closest matches at the bottom"), "icon": "sort", "tone": "primary", "trailingKind": "toggle", "checked": root.fields.bottomup === true },
-                    { "id": "sudoloop", "title": qsTr("Keep sudo alive (sudoloop)"), "subtitle": qsTr("Refresh sudo credentials during long builds"), "icon": "lock_open", "tone": "secondary", "trailingKind": "toggle", "checked": root.fields.sudoloop === true },
-                    { "id": "cleanAfter", "title": qsTr("Clean build files after install"), "subtitle": qsTr("Remove cached build sources after installing"), "icon": "cleaning_services", "tone": "tertiary", "trailingKind": "toggle", "checked": root.fields.cleanAfter === true },
-                    { "id": "devel", "title": qsTr("Check development (-git) updates"), "subtitle": qsTr("Track VCS packages during upgrades"), "icon": "code", "tone": "neutral", "trailingKind": "toggle", "checked": root.fields.devel === true }
-                ]
-                onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-            }
-
-            MeoSettingsGroup {
-                width: parent.width
-                visible: root.selectedConfigId === "omnistore.config"
-                title: qsTr("OmniStore package sources")
-                model: [
-                    { "id": "pacman", "title": qsTr("Pacman (Arch & Meo repositories)"), "subtitle": qsTr("Search and install native system packages"), "icon": "inventory_2", "tone": "primary", "trailingKind": "toggle", "checked": root.fields.pacman !== false },
-                    { "id": "aur", "title": qsTr("AUR (Arch User Repository)"), "subtitle": qsTr("Include community-maintained AUR packages"), "icon": "extension", "tone": "secondary", "trailingKind": "toggle", "checked": root.fields.aur !== false },
-                    { "id": "flatpak", "title": qsTr("Flatpak (Flathub)"), "subtitle": qsTr("Sandboxed desktop applications"), "icon": "apps", "tone": "tertiary", "trailingKind": "toggle", "checked": root.fields.flatpak !== false },
-                    { "id": "appimage", "title": qsTr("AppImage"), "subtitle": qsTr("Portable single-file Linux apps"), "icon": "archive", "tone": "neutral", "trailingKind": "toggle", "checked": root.fields.appimage === true }
-                ]
-                onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-            }
-
-            MeoSettingsGroup {
-                width: parent.width
-                visible: root.selectedConfigId === "nvidia.modprobe"
-                title: qsTr("NVIDIA kernel module options")
-                model: [
-                    { "id": "modeset", "title": qsTr("Enable DRM kernel modesetting (modeset=1)"), "subtitle": qsTr("Required for Wayland compositors on NVIDIA GPUs"), "icon": "memory", "tone": "primary", "trailingKind": "toggle", "checked": root.fields.modeset === true },
-                    { "id": "fbdev", "title": qsTr("Enable framebuffer device (fbdev=1)"), "subtitle": qsTr("Improves early boot console & Wayland handoff"), "icon": "desktop_windows", "tone": "secondary", "trailingKind": "toggle", "checked": root.fields.fbdev === true }
-                ]
-                onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-            }
-
-            // Action bar
             Flow {
                 width: parent.width
+                visible: root.selectedConfigMeta.supported !== false
                 spacing: MeoTheme.space8
                 MeoButton {
                     text: root.selectedConfigMeta.privileged ? qsTr("Save & apply (admin)") : qsTr("Save configuration")

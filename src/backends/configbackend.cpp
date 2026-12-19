@@ -3,8 +3,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocale>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -16,30 +18,16 @@
 
 namespace
 {
-constexpr auto kPacmanConfig = "/etc/pacman.conf";
-constexpr auto kGrubConfig = "/etc/default/grub";
-constexpr auto kNvidiaConfig = "/etc/modprobe.d/meo-nvidia.conf";
+constexpr auto kNvidiaFallbackPath = "/etc/modprobe.d/meo-nvidia.conf";
 
-QString userConfigPath(const QString &relative)
+QString expandSchemaPath(QString path)
 {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
-    return QDir(base).filePath(relative);
-}
-
-QVariantMap makeConfig(QString id, QString title, QString subtitle, QString icon,
-                       QString path, QString scope, QString managedBy, QString documentation)
-{
-    return {
-        {QStringLiteral("id"), std::move(id)},
-        {QStringLiteral("title"), std::move(title)},
-        {QStringLiteral("subtitle"), std::move(subtitle)},
-        {QStringLiteral("icon"), std::move(icon)},
-        {QStringLiteral("path"), std::move(path)},
-        {QStringLiteral("scope"), std::move(scope)},
-        {QStringLiteral("privileged"), scope == QLatin1String("system")},
-        {QStringLiteral("managedBy"), std::move(managedBy)},
-        {QStringLiteral("documentation"), std::move(documentation)},
-    };
+    const QString configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    path.replace(QStringLiteral("$XDG_CONFIG_HOME"), configHome);
+    if (path.startsWith(QStringLiteral("~/"))) {
+        path = QDir::homePath() + path.mid(1);
+    }
+    return path;
 }
 
 QString readTextFile(const QString &path)
@@ -51,25 +39,33 @@ QString readTextFile(const QString &path)
     return {};
 }
 
+bool isSupportedFormat(const QString &fmt)
+{
+    return fmt == QLatin1String("ini") || fmt == QLatin1String("json")
+        || fmt == QLatin1String("env") || fmt == QLatin1String("modprobe");
+}
+
+QString localizedString(const QJsonObject &obj, const QString &key, const QString &localeName)
+{
+    const QJsonObject trObj = obj.value(QStringLiteral("translations")).toObject().value(localeName).toObject();
+    const QString localized = trObj.value(key).toString();
+    return localized.isEmpty() ? obj.value(key).toString() : localized;
+}
+
 bool isSafeUnitName(const QString &unit)
 {
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9@._:-]{1,128}\\.service$"));
     return re.match(unit).hasMatch();
 }
 
-QString setOrToggleIniKey(const QString &content, const QString &key, bool enabled, const QString &sectionHint = QStringLiteral("[options]"))
+QString setOrToggleIniFlag(const QString &content, const QString &key, bool enabled, const QString &sectionName)
 {
+    const QString sectionHeader = QStringLiteral("[%1]").arg(sectionName.isEmpty() ? QStringLiteral("options") : sectionName);
     QStringList lines = content.split(QLatin1Char('\n'));
-    const QRegularExpression activeRe(QStringLiteral("^\\s*%1\\s*$").arg(QRegularExpression::escape(key)));
-    const QRegularExpression commentedRe(QStringLiteral("^\\s*#\\s*%1\\s*$").arg(QRegularExpression::escape(key)));
+    const QRegularExpression re(QStringLiteral("^\\s*#?\\s*%1\\s*$").arg(QRegularExpression::escape(key)));
     bool found = false;
     for (QString &line : lines) {
-        if (activeRe.match(line).hasMatch()) {
-            line = enabled ? key : (QStringLiteral("#") + key);
-            found = true;
-            break;
-        }
-        if (commentedRe.match(line).hasMatch()) {
+        if (re.match(line).hasMatch()) {
             line = enabled ? key : (QStringLiteral("#") + key);
             found = true;
             break;
@@ -78,17 +74,22 @@ QString setOrToggleIniKey(const QString &content, const QString &key, bool enabl
     if (!found && enabled) {
         int insertIdx = lines.size();
         for (int i = 0; i < lines.size(); ++i) {
-            if (lines[i].trimmed() == sectionHint) {
+            if (lines[i].trimmed() == sectionHeader) {
                 insertIdx = i + 1;
                 break;
             }
+        }
+        if (insertIdx == lines.size() && !content.contains(sectionHeader)) {
+            lines << sectionHeader;
+            insertIdx = lines.size();
         }
         lines.insert(insertIdx, key);
     }
     return lines.join(QLatin1Char('\n'));
 }
 
-QString setKeyValueLine(const QString &content, const QString &key, const QString &value, const QString &sep = QStringLiteral(" = "), const QString &sectionHint = QStringLiteral("[options]"))
+QString setKeyValueLine(const QString &content, const QString &key, const QString &value,
+                        const QString &sep, const QString &sectionName)
 {
     QStringList lines = content.split(QLatin1Char('\n'));
     const QRegularExpression re(QStringLiteral("^\\s*#?\\s*%1\\s*=.*$").arg(QRegularExpression::escape(key)));
@@ -102,56 +103,174 @@ QString setKeyValueLine(const QString &content, const QString &key, const QStrin
     }
     if (!found) {
         int insertIdx = lines.size();
-        if (!sectionHint.isEmpty()) {
+        if (!sectionName.isEmpty()) {
+            const QString header = QStringLiteral("[%1]").arg(sectionName);
+            bool foundHeader = false;
             for (int i = 0; i < lines.size(); ++i) {
-                if (lines[i].trimmed() == sectionHint) {
+                if (lines[i].trimmed() == header) {
                     insertIdx = i + 1;
+                    foundHeader = true;
                     break;
                 }
+            }
+            if (!foundHeader) {
+                lines << header;
+                insertIdx = lines.size();
             }
         }
         lines.insert(insertIdx, key + sep + value);
     }
     return lines.join(QLatin1Char('\n'));
 }
+
+QJsonValue readJsonPath(const QJsonObject &root, const QString &dotPath)
+{
+    const QStringList parts = dotPath.split(QLatin1Char('.'), Qt::SkipEmptyParts);
+    QJsonValue cur = root;
+    for (const QString &part : parts) {
+        if (!cur.isObject())
+            return {};
+        cur = cur.toObject().value(part);
+    }
+    return cur;
+}
+
+QJsonObject writeJsonPath(QJsonObject obj, const QStringList &parts, int idx, const QJsonValue &val)
+{
+    if (idx >= parts.size())
+        return obj;
+    const QString &k = parts[idx];
+    if (idx == parts.size() - 1) {
+        obj.insert(k, val);
+    } else {
+        obj.insert(k, writeJsonPath(obj.value(k).toObject(), parts, idx + 1, val));
+    }
+    return obj;
+}
 } // namespace
 
 ConfigBackend::ConfigBackend(QObject *parent)
     : BackendBase(parent)
-    , m_configurations{
-          makeConfig(QStringLiteral("pacman.conf"), tr("Pacman"),
-                     tr("Package manager options, ParallelDownloads, Color, and [multilib]"),
-                     QStringLiteral("inventory_2"), QString::fromLatin1(kPacmanConfig),
-                     QStringLiteral("system"), QStringLiteral("Arch / Meo"),
-                     QStringLiteral("https://wiki.archlinux.org/title/Pacman")),
-          makeConfig(QStringLiteral("grub.default"), tr("GRUB Bootloader"),
-                     tr("Default boot entry, menu timeout, and kernel parameters"),
-                     QStringLiteral("restart_alt"), QString::fromLatin1(kGrubConfig),
-                     QStringLiteral("system"), QStringLiteral("GRUB"),
-                     QStringLiteral("https://wiki.archlinux.org/title/GRUB")),
-          makeConfig(QStringLiteral("paru.conf"), tr("Paru (AUR)"),
-                     tr("AUR helper behavior: BottomUp, SudoLoop, CleanAfter, Devel"),
-                     QStringLiteral("extension"), userConfigPath(QStringLiteral("paru/paru.conf")),
-                     QStringLiteral("user"), QStringLiteral("User"),
-                     QStringLiteral("https://github.com/Morganamilo/paru")),
-          makeConfig(QStringLiteral("yay.json"), tr("Yay (AUR)"),
-                     tr("Yay AUR helper settings: CleanAfter, SudoLoop, Devel"),
-                     QStringLiteral("extension"), userConfigPath(QStringLiteral("yay/config.json")),
-                     QStringLiteral("user"), QStringLiteral("User"),
-                     QStringLiteral("https://github.com/Jguer/yay")),
-          makeConfig(QStringLiteral("omnistore.config"), tr("OmniStore"),
-                     tr("Unified software store package sources (Pacman, AUR, Flatpak, AppImage)"),
-                     QStringLiteral("storefront"), userConfigPath(QStringLiteral("omnistore/config.json")),
-                     QStringLiteral("user"), QStringLiteral("OmniStore"),
-                     QStringLiteral("https://meoarch.org/docs/")),
-          makeConfig(QStringLiteral("nvidia.modprobe"), tr("NVIDIA"),
-                     tr("Kernel module parameters for NVIDIA DRM modeset"),
-                     QStringLiteral("memory"), QString::fromLatin1(kNvidiaConfig),
-                     QStringLiteral("system"), QStringLiteral("Meo"),
-                     QStringLiteral("https://wiki.archlinux.org/title/NVIDIA")),
-      }
 {
     setAvailable(true);
+    reloadSchemas();
+}
+
+void ConfigBackend::reloadSchemas()
+{
+    m_configurations.clear();
+    const QString localeName = QLocale::system().name();
+
+    QStringList searchDirs;
+    const QString envDir = qEnvironmentVariable("MEO_CONFIG_SCHEMAS_DIR");
+    if (!envDir.isEmpty())
+        searchDirs << envDir;
+    for (const QString &dir : QStandardPaths::locateAll(QStandardPaths::GenericDataLocation,
+                                                        QStringLiteral("meo-settings/configs"),
+                                                        QStandardPaths::LocateDirectory)) {
+        searchDirs << dir;
+    }
+    searchDirs << QStringLiteral("/usr/share/meo-settings/configs");
+    searchDirs << QStringLiteral("/root/projects/meo-config-schemas/schemas");
+
+    QMap<QString, QVariantMap> byId;
+    for (const QString &dirPath : searchDirs) {
+        QDir dir(dirPath);
+        if (!dir.exists())
+            continue;
+        for (const QString &fileName : dir.entryList({QStringLiteral("*.json")}, QDir::Files, QDir::Name)) {
+            QFile f(dir.filePath(fileName));
+            if (!f.open(QIODevice::ReadOnly))
+                continue;
+            QJsonParseError err{};
+            const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
+            if (err.error != QJsonParseError::NoError || !doc.isObject())
+                continue;
+            const QJsonObject obj = doc.object();
+            const QString id = obj.value(QStringLiteral("id")).toString();
+            if (id.isEmpty() || byId.contains(id))
+                continue;
+
+            const QString schemaVer = obj.value(QStringLiteral("schema")).toString();
+            const QString format = obj.value(QStringLiteral("format")).toString();
+            const bool supported = (schemaVer == QLatin1String("meo-config/v1")) && isSupportedFormat(format);
+            const QString unsupportedReason = supported
+                ? QString()
+                : tr("Format '%1' (schema '%2') is not supported by this version of Meo Settings.")
+                      .arg(format.isEmpty() ? tr("unknown") : format, schemaVer.isEmpty() ? tr("unknown") : schemaVer);
+
+            QVariantList sections;
+            for (const QJsonValue &secVal : obj.value(QStringLiteral("sections")).toArray()) {
+                const QJsonObject secObj = secVal.toObject();
+                QVariantList fields;
+                for (const QJsonValue &fldVal : secObj.value(QStringLiteral("fields")).toArray()) {
+                    const QJsonObject fObj = fldVal.toObject();
+                    QVariantMap fm = fObj.toVariantMap();
+                    fm.insert(QStringLiteral("label"), localizedString(fObj, QStringLiteral("label"), localeName));
+                    fm.insert(QStringLiteral("description"), localizedString(fObj, QStringLiteral("description"), localeName));
+                    fields.push_back(std::move(fm));
+                }
+                sections.push_back(QVariantMap{
+                    {QStringLiteral("title"), localizedString(secObj, QStringLiteral("title"), localeName)},
+                    {QStringLiteral("fields"), std::move(fields)},
+                });
+            }
+
+            const QString scope = obj.value(QStringLiteral("scope")).toString(QStringLiteral("user"));
+            byId.insert(id, QVariantMap{
+                {QStringLiteral("id"), id},
+                {QStringLiteral("appId"), obj.value(QStringLiteral("appId")).toString()},
+                {QStringLiteral("order"), obj.value(QStringLiteral("order")).toInt(100)},
+                {QStringLiteral("title"), localizedString(obj, QStringLiteral("title"), localeName)},
+                {QStringLiteral("subtitle"), localizedString(obj, QStringLiteral("subtitle"), localeName)},
+                {QStringLiteral("icon"), obj.value(QStringLiteral("icon")).toString(QStringLiteral("tune"))},
+                {QStringLiteral("path"), expandSchemaPath(obj.value(QStringLiteral("path")).toString())},
+                {QStringLiteral("format"), format},
+                {QStringLiteral("module"), obj.value(QStringLiteral("module")).toString()},
+                {QStringLiteral("scope"), scope},
+                {QStringLiteral("privileged"), scope == QLatin1String("system")},
+                {QStringLiteral("managedBy"), obj.value(QStringLiteral("managedBy")).toString(QStringLiteral("Meo"))},
+                {QStringLiteral("postApplyHook"), obj.value(QStringLiteral("postApplyHook")).toString()},
+                {QStringLiteral("documentation"), obj.value(QStringLiteral("documentation")).toString()},
+                {QStringLiteral("supported"), supported},
+                {QStringLiteral("unsupportedReason"), unsupportedReason},
+                {QStringLiteral("sections"), std::move(sections)},
+            });
+        }
+    }
+
+    // Ensure built-in nvidia.modprobe contract remains available even when no external schemas are installed.
+    if (!byId.contains(QStringLiteral("nvidia.modprobe"))) {
+        byId.insert(QStringLiteral("nvidia.modprobe"), QVariantMap{
+            {QStringLiteral("id"), QStringLiteral("nvidia.modprobe")},
+            {QStringLiteral("order"), 80},
+            {QStringLiteral("title"), tr("NVIDIA")},
+            {QStringLiteral("subtitle"), tr("Kernel module parameters for NVIDIA DRM modeset")},
+            {QStringLiteral("icon"), QStringLiteral("memory")},
+            {QStringLiteral("path"), QString::fromLatin1(kNvidiaFallbackPath)},
+            {QStringLiteral("format"), QStringLiteral("modprobe")},
+            {QStringLiteral("module"), QStringLiteral("nvidia_drm")},
+            {QStringLiteral("scope"), QStringLiteral("system")},
+            {QStringLiteral("privileged"), true},
+            {QStringLiteral("managedBy"), QStringLiteral("Meo")},
+            {QStringLiteral("documentation"), QStringLiteral("https://wiki.archlinux.org/title/NVIDIA")},
+            {QStringLiteral("supported"), true},
+            {QStringLiteral("unsupportedReason"), QString()},
+            {QStringLiteral("sections"), QVariantList{}},
+        });
+    }
+
+    QList<QVariantMap> sorted = byId.values();
+    std::sort(sorted.begin(), sorted.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        const int oa = a.value(QStringLiteral("order"), 100).toInt();
+        const int ob = b.value(QStringLiteral("order"), 100).toInt();
+        return oa != ob ? oa < ob : a.value(QStringLiteral("title")).toString() < b.value(QStringLiteral("title")).toString();
+    });
+    for (const QVariantMap &m : sorted) {
+        m_configurations.push_back(m);
+    }
+    ++m_revision;
+    Q_EMIT changed();
 }
 
 QVariantList ConfigBackend::configurations() const { return m_configurations; }
@@ -165,6 +284,11 @@ QVariantMap ConfigBackend::configuration(const QString &id) const
         }
     }
     return {};
+}
+
+QVariantList ConfigBackend::schemaSections(const QString &id) const
+{
+    return configuration(id).value(QStringLiteral("sections")).toList();
 }
 
 QString ConfigBackend::backupPathFor(const QString &id) const
@@ -197,165 +321,168 @@ QVariantMap ConfigBackend::read(const QString &id) const
 
 QVariantMap ConfigBackend::readFields(const QString &id) const
 {
-    const QString content = read(id).value(QStringLiteral("content")).toString();
-    QVariantMap fields;
+    const QVariantMap meta = configuration(id);
+    QVariantMap values;
+    if (meta.isEmpty() || !meta.value(QStringLiteral("supported")).toBool())
+        return values;
 
-    if (id == QLatin1String("pacman.conf")) {
-        const QRegularExpression colorRe(QStringLiteral("(?m)^\\s*Color\\s*$"));
-        const QRegularExpression verboseRe(QStringLiteral("(?m)^\\s*VerbosePkgLists\\s*$"));
-        const QRegularExpression candyRe(QStringLiteral("(?m)^\\s*ILoveCandy\\s*$"));
-        const QRegularExpression multilibRe(QStringLiteral("(?m)^\\s*\\[multilib\\]\\s*$"));
-        const QRegularExpression parallelRe(QStringLiteral("(?m)^\\s*ParallelDownloads\\s*=\\s*(\\d+)"));
-        const auto pm = parallelRe.match(content);
-        fields.insert(QStringLiteral("color"), colorRe.match(content).hasMatch());
-        fields.insert(QStringLiteral("verbosePkgLists"), verboseRe.match(content).hasMatch());
-        fields.insert(QStringLiteral("iLoveCandy"), candyRe.match(content).hasMatch());
-        fields.insert(QStringLiteral("multilib"), multilibRe.match(content).hasMatch());
-        fields.insert(QStringLiteral("parallelDownloads"), pm.hasMatch() ? std::clamp(pm.captured(1).toInt(), 1, 16) : 5);
-        return fields;
+    const QString format = meta.value(QStringLiteral("format")).toString();
+    const QString content = readTextFile(meta.value(QStringLiteral("path")).toString());
+    const QJsonObject jsonRoot = (format == QLatin1String("json"))
+        ? QJsonDocument::fromJson(content.toUtf8()).object()
+        : QJsonObject{};
+
+    for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+        for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
+            const QVariantMap f = fldVar.toMap();
+            const QString key = f.value(QStringLiteral("key")).toString();
+            const QString type = f.value(QStringLiteral("type")).toString();
+            const QString mode = f.value(QStringLiteral("mode")).toString();
+            const QVariant defVal = f.value(QStringLiteral("default"));
+
+            if (format == QLatin1String("json")) {
+                const QJsonValue jv = readJsonPath(jsonRoot, key);
+                if (jv.isUndefined() || jv.isNull())
+                    values.insert(key, defVal);
+                else if (type == QLatin1String("toggle"))
+                    values.insert(key, jv.toBool(defVal.toBool()));
+                else if (type == QLatin1String("slider"))
+                    values.insert(key, jv.toInt(defVal.toInt()));
+                else
+                    values.insert(key, jv.toString(defVal.toString()));
+            } else if (format == QLatin1String("ini")) {
+                if (mode == QLatin1String("ini-section")) {
+                    const QString sec = f.value(QStringLiteral("section"), key).toString();
+                    const QRegularExpression re(QStringLiteral("(?m)^\\s*\\[%1\\]\\s*$").arg(QRegularExpression::escape(sec)));
+                    values.insert(key, re.match(content).hasMatch());
+                } else if (mode == QLatin1String("ini-flag")) {
+                    const QRegularExpression re(QStringLiteral("(?m)^\\s*%1\\s*$").arg(QRegularExpression::escape(key)));
+                    values.insert(key, re.match(content).hasMatch());
+                } else {
+                    const QRegularExpression re(QStringLiteral("(?m)^\\s*%1\\s*=\\s*(.*)$").arg(QRegularExpression::escape(key)));
+                    const auto m = re.match(content);
+                    if (!m.hasMatch())
+                        values.insert(key, defVal);
+                    else if (type == QLatin1String("slider"))
+                        values.insert(key, std::clamp(m.captured(1).trimmed().toInt(), f.value(QStringLiteral("min"), 0).toInt(), f.value(QStringLiteral("max"), 100).toInt()));
+                    else if (type == QLatin1String("toggle"))
+                        values.insert(key, m.captured(1).trimmed().compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0 || m.captured(1).trimmed() == QLatin1String("1"));
+                    else
+                        values.insert(key, m.captured(1).trimmed());
+                }
+            } else if (format == QLatin1String("env")) {
+                const QRegularExpression re(QStringLiteral("(?m)^\\s*%1=(.*)$").arg(QRegularExpression::escape(key)));
+                const auto m = re.match(content);
+                if (!m.hasMatch()) {
+                    values.insert(key, defVal);
+                } else {
+                    QString raw = m.captured(1).trimmed();
+                    if (raw.size() >= 2 && raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"')))
+                        raw = raw.mid(1, raw.size() - 2);
+                    if (type == QLatin1String("slider"))
+                        values.insert(key, std::clamp(raw.toInt(), f.value(QStringLiteral("min"), 0).toInt(), f.value(QStringLiteral("max"), 100).toInt()));
+                    else
+                        values.insert(key, raw);
+                }
+            } else if (format == QLatin1String("modprobe")) {
+                values.insert(key, content.contains(key + QStringLiteral("=1")));
+            }
+        }
     }
-
-    if (id == QLatin1String("grub.default")) {
-        const QRegularExpression defRe(QStringLiteral("(?m)^\\s*GRUB_DEFAULT=(.*)$"));
-        const QRegularExpression toRe(QStringLiteral("(?m)^\\s*GRUB_TIMEOUT=(\\d+)"));
-        const QRegularExpression cmdRe(QStringLiteral("(?m)^\\s*GRUB_CMDLINE_LINUX_DEFAULT=\"([^\"]*)\""));
-        const auto dm = defRe.match(content);
-        const auto tm = toRe.match(content);
-        const auto cm = cmdRe.match(content);
-        fields.insert(QStringLiteral("grubDefault"), dm.hasMatch() ? dm.captured(1).trimmed().remove(QLatin1Char('"')) : QStringLiteral("0"));
-        fields.insert(QStringLiteral("grubTimeout"), tm.hasMatch() ? std::clamp(tm.captured(1).toInt(), 0, 30) : 5);
-        fields.insert(QStringLiteral("cmdlineDefault"), cm.hasMatch() ? cm.captured(1) : QStringLiteral("quiet splash"));
-        return fields;
-    }
-
-    if (id == QLatin1String("paru.conf")) {
-        fields.insert(QStringLiteral("bottomUp"), QRegularExpression(QStringLiteral("(?m)^\\s*BottomUp\\s*$")).match(content).hasMatch());
-        fields.insert(QStringLiteral("sudoLoop"), QRegularExpression(QStringLiteral("(?m)^\\s*SudoLoop\\s*$")).match(content).hasMatch());
-        fields.insert(QStringLiteral("cleanAfter"), QRegularExpression(QStringLiteral("(?m)^\\s*CleanAfter\\s*$")).match(content).hasMatch());
-        fields.insert(QStringLiteral("devel"), QRegularExpression(QStringLiteral("(?m)^\\s*Devel\\s*$")).match(content).hasMatch());
-        return fields;
-    }
-
-    if (id == QLatin1String("yay.json")) {
-        const QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
-        fields.insert(QStringLiteral("cleanAfter"), obj.value(QStringLiteral("cleanAfter")).toBool(false));
-        fields.insert(QStringLiteral("sudoloop"), obj.value(QStringLiteral("sudoloop")).toBool(false));
-        fields.insert(QStringLiteral("devel"), obj.value(QStringLiteral("devel")).toBool(false));
-        fields.insert(QStringLiteral("bottomup"), obj.value(QStringLiteral("sortmode")).toInt(0) == 0);
-        return fields;
-    }
-
-    if (id == QLatin1String("omnistore.config")) {
-        const QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
-        const QJsonObject sources = obj.value(QStringLiteral("search")).toObject().value(QStringLiteral("sources")).toObject();
-        fields.insert(QStringLiteral("pacman"), sources.value(QStringLiteral("pacman")).toBool(true));
-        fields.insert(QStringLiteral("aur"), sources.value(QStringLiteral("aur")).toBool(true));
-        fields.insert(QStringLiteral("flatpak"), sources.value(QStringLiteral("flatpak")).toBool(true));
-        fields.insert(QStringLiteral("appimage"), sources.value(QStringLiteral("appimage")).toBool(false));
-        return fields;
-    }
-
-    if (id == QLatin1String("nvidia.modprobe")) {
-        fields.insert(QStringLiteral("modeset"), content.contains(QLatin1String("modeset=1")));
-        fields.insert(QStringLiteral("fbdev"), content.contains(QLatin1String("fbdev=1")));
-        return fields;
-    }
-
-    return fields;
+    return values;
 }
 
 QString ConfigBackend::composeFromFields(const QString &id, const QVariantMap &fields) const
 {
-    QString content = read(id).value(QStringLiteral("content")).toString();
+    const QVariantMap meta = configuration(id);
+    if (meta.isEmpty() || !meta.value(QStringLiteral("supported")).toBool())
+        return {};
 
-    if (id == QLatin1String("pacman.conf")) {
-        if (content.trimmed().isEmpty()) {
-            content = QStringLiteral("[options]\nArchitecture = auto\n");
-        }
-        content = setOrToggleIniKey(content, QStringLiteral("Color"), fields.value(QStringLiteral("color")).toBool());
-        content = setOrToggleIniKey(content, QStringLiteral("VerbosePkgLists"), fields.value(QStringLiteral("verbosePkgLists")).toBool());
-        content = setOrToggleIniKey(content, QStringLiteral("ILoveCandy"), fields.value(QStringLiteral("iLoveCandy")).toBool());
-        content = setKeyValueLine(content, QStringLiteral("ParallelDownloads"),
-                                  QString::number(std::clamp(fields.value(QStringLiteral("parallelDownloads"), 5).toInt(), 1, 16)));
-        const bool multilib = fields.value(QStringLiteral("multilib")).toBool();
-        QStringList lines = content.split(QLatin1Char('\n'));
-        bool foundMultilib = false;
-        for (int i = 0; i < lines.size(); ++i) {
-            const QString t = lines[i].trimmed();
-            if (t == QLatin1String("[multilib]") || t == QLatin1String("#[multilib]")) {
-                foundMultilib = true;
-                lines[i] = multilib ? QStringLiteral("[multilib]") : QStringLiteral("#[multilib]");
-                if (i + 1 < lines.size() && lines[i + 1].contains(QLatin1String("mirrorlist"))) {
-                    lines[i + 1] = multilib ? QStringLiteral("Include = /etc/pacman.d/mirrorlist")
-                                            : QStringLiteral("#Include = /etc/pacman.d/mirrorlist");
-                }
-                break;
+    const QString format = meta.value(QStringLiteral("format")).toString();
+    QString content = readTextFile(meta.value(QStringLiteral("path")).toString());
+
+    if (format == QLatin1String("json")) {
+        QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
+        for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+            for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
+                const QVariantMap f = fldVar.toMap();
+                const QString key = f.value(QStringLiteral("key")).toString();
+                const QString type = f.value(QStringLiteral("type")).toString();
+                const QVariant val = fields.contains(key) ? fields.value(key) : f.value(QStringLiteral("default"));
+                QJsonValue jv;
+                if (type == QLatin1String("toggle")) jv = val.toBool();
+                else if (type == QLatin1String("slider")) jv = val.toInt();
+                else jv = val.toString();
+                obj = writeJsonPath(obj, key.split(QLatin1Char('.'), Qt::SkipEmptyParts), 0, jv);
             }
         }
-        if (!foundMultilib && multilib) {
-            lines << QString() << QStringLiteral("[multilib]") << QStringLiteral("Include = /etc/pacman.d/mirrorlist");
-        }
-        return lines.join(QLatin1Char('\n'));
-    }
-
-    if (id == QLatin1String("grub.default")) {
-        if (content.trimmed().isEmpty()) {
-            content = QStringLiteral("GRUB_DEFAULT=0\nGRUB_TIMEOUT=5\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash\"\n");
-        }
-        const QString defVal = fields.value(QStringLiteral("grubDefault"), QStringLiteral("0")).toString().trimmed();
-        const int timeout = std::clamp(fields.value(QStringLiteral("grubTimeout"), 5).toInt(), 0, 30);
-        const QString cmdline = fields.value(QStringLiteral("cmdlineDefault"), QStringLiteral("quiet splash")).toString().trimmed();
-        content = setKeyValueLine(content, QStringLiteral("GRUB_DEFAULT"), defVal.isEmpty() ? QStringLiteral("0") : defVal, QStringLiteral("="), QString());
-        content = setKeyValueLine(content, QStringLiteral("GRUB_TIMEOUT"), QString::number(timeout), QStringLiteral("="), QString());
-        content = setKeyValueLine(content, QStringLiteral("GRUB_CMDLINE_LINUX_DEFAULT"),
-                                  QStringLiteral("\"%1\"").arg(cmdline), QStringLiteral("="), QString());
-        return content;
-    }
-
-    if (id == QLatin1String("paru.conf")) {
-        if (content.trimmed().isEmpty()) {
-            content = QStringLiteral("[options]\n");
-        }
-        content = setOrToggleIniKey(content, QStringLiteral("BottomUp"), fields.value(QStringLiteral("bottomUp")).toBool());
-        content = setOrToggleIniKey(content, QStringLiteral("SudoLoop"), fields.value(QStringLiteral("sudoLoop")).toBool());
-        content = setOrToggleIniKey(content, QStringLiteral("CleanAfter"), fields.value(QStringLiteral("cleanAfter")).toBool());
-        content = setOrToggleIniKey(content, QStringLiteral("Devel"), fields.value(QStringLiteral("devel")).toBool());
-        return content;
-    }
-
-    if (id == QLatin1String("yay.json")) {
-        QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
-        obj.insert(QStringLiteral("cleanAfter"), fields.value(QStringLiteral("cleanAfter")).toBool());
-        obj.insert(QStringLiteral("sudoloop"), fields.value(QStringLiteral("sudoloop")).toBool());
-        obj.insert(QStringLiteral("devel"), fields.value(QStringLiteral("devel")).toBool());
-        obj.insert(QStringLiteral("sortmode"), fields.value(QStringLiteral("bottomup")).toBool() ? 0 : 1);
         return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented));
     }
 
-    if (id == QLatin1String("omnistore.config")) {
-        QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
-        QJsonObject search = obj.value(QStringLiteral("search")).toObject();
-        QJsonObject sources = search.value(QStringLiteral("sources")).toObject();
-        sources.insert(QStringLiteral("pacman"), fields.value(QStringLiteral("pacman"), true).toBool());
-        sources.insert(QStringLiteral("aur"), fields.value(QStringLiteral("aur"), true).toBool());
-        sources.insert(QStringLiteral("flatpak"), fields.value(QStringLiteral("flatpak"), true).toBool());
-        sources.insert(QStringLiteral("appimage"), fields.value(QStringLiteral("appimage"), false).toBool());
-        search.insert(QStringLiteral("sources"), sources);
-        obj.insert(QStringLiteral("search"), search);
-        return QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-    }
-
-    if (id == QLatin1String("nvidia.modprobe")) {
+    if (format == QLatin1String("modprobe")) {
+        const QString mod = meta.value(QStringLiteral("module"), QStringLiteral("nvidia_drm")).toString();
         QStringList opts;
-        if (fields.value(QStringLiteral("modeset"), true).toBool())
-            opts << QStringLiteral("modeset=1");
-        if (fields.value(QStringLiteral("fbdev"), false).toBool())
-            opts << QStringLiteral("fbdev=1");
-        return opts.isEmpty()
-            ? QStringLiteral("# Managed by Meo Settings\n")
-            : QStringLiteral("options nvidia_drm %1\n").arg(opts.join(QLatin1Char(' ')));
+        for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+            for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
+                const QVariantMap f = fldVar.toMap();
+                const QString key = f.value(QStringLiteral("key")).toString();
+                if (fields.value(key, f.value(QStringLiteral("default"))).toBool())
+                    opts << (key + QStringLiteral("=1"));
+            }
+        }
+        return opts.isEmpty() ? QStringLiteral("# Managed by Meo Settings\n")
+                              : QStringLiteral("options %1 %2\n").arg(mod, opts.join(QLatin1Char(' ')));
     }
 
+    for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+        for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
+            const QVariantMap f = fldVar.toMap();
+            const QString key = f.value(QStringLiteral("key")).toString();
+            const QString type = f.value(QStringLiteral("type")).toString();
+            const QString mode = f.value(QStringLiteral("mode")).toString();
+            const QString sec = f.value(QStringLiteral("section")).toString();
+            const QVariant val = fields.contains(key) ? fields.value(key) : f.value(QStringLiteral("default"));
+
+            if (format == QLatin1String("ini")) {
+                if (mode == QLatin1String("ini-section")) {
+                    const bool enabled = val.toBool();
+                    const QString targetSec = sec.isEmpty() ? key : sec;
+                    const QString incLine = f.value(QStringLiteral("includeLine")).toString();
+                    QStringList lines = content.split(QLatin1Char('\n'));
+                    bool found = false;
+                    for (int i = 0; i < lines.size(); ++i) {
+                        const QString t = lines[i].trimmed();
+                        if (t == QStringLiteral("[%1]").arg(targetSec) || t == QStringLiteral("#[%1]").arg(targetSec)) {
+                            found = true;
+                            lines[i] = enabled ? QStringLiteral("[%1]").arg(targetSec) : QStringLiteral("#[%1]").arg(targetSec);
+                            if (!incLine.isEmpty() && i + 1 < lines.size() && lines[i + 1].contains(QLatin1String("Include"))) {
+                                lines[i + 1] = enabled ? incLine : (QStringLiteral("#") + incLine);
+                            }
+                            break;
+                        }
+                    }
+                    if (!found && enabled) {
+                        lines << QString() << QStringLiteral("[%1]").arg(targetSec);
+                        if (!incLine.isEmpty())
+                            lines << incLine;
+                    }
+                    content = lines.join(QLatin1Char('\n'));
+                } else if (mode == QLatin1String("ini-flag")) {
+                    content = setOrToggleIniFlag(content, key, val.toBool(), sec);
+                } else {
+                    const QString textVal = (type == QLatin1String("slider"))
+                        ? QString::number(val.toInt())
+                        : (type == QLatin1String("toggle") ? (val.toBool() ? QStringLiteral("true") : QStringLiteral("false")) : val.toString());
+                    content = setKeyValueLine(content, key, textVal, QStringLiteral(" = "), sec);
+                }
+            } else if (format == QLatin1String("env")) {
+                QString textVal = (type == QLatin1String("slider")) ? QString::number(val.toInt()) : val.toString();
+                if (f.value(QStringLiteral("quoted")).toBool())
+                    textVal = QStringLiteral("\"%1\"").arg(textVal);
+                content = setKeyValueLine(content, key, textVal, QStringLiteral("="), QString());
+            }
+        }
+    }
     return content;
 }
 
@@ -365,13 +492,16 @@ QVariantMap ConfigBackend::validate(const QString &id, const QString &content) c
     if (item.isEmpty()) {
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), tr("Unknown configuration provider.")}};
     }
+    if (!item.value(QStringLiteral("supported")).toBool()) {
+        return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), item.value(QStringLiteral("unsupportedReason")).toString()}};
+    }
     if (content.contains(QChar::Null) || content.size() > 64 * 1024) {
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), tr("Configuration text is not safe to submit.")}};
     }
     if (id == QLatin1String("nvidia.modprobe") && content.contains(QLatin1String("install "))) {
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), tr("Meo-managed NVIDIA configuration cannot define executable install hooks.")}};
     }
-    if (id == QLatin1String("yay.json") || id == QLatin1String("omnistore.config")) {
+    if (item.value(QStringLiteral("format")).toString() == QLatin1String("json")) {
         QJsonParseError err{};
         const auto doc = QJsonDocument::fromJson(content.toUtf8(), &err);
         if (err.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -408,7 +538,7 @@ void ConfigBackend::apply(const QString &id, const QString &content)
     Q_EMIT transactionRequested(id, QStringLiteral("apply"), request);
 }
 
-bool ConfigBackend::writeFilePrivileged(const QString &path, const QString &content, const bool rebuildGrub)
+bool ConfigBackend::writeFilePrivileged(const QString &path, const QString &content, const QString &postApplyHook)
 {
     const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
     if (pkexec.isEmpty()) {
@@ -424,7 +554,7 @@ bool ConfigBackend::writeFilePrivileged(const QString &path, const QString &cont
     tmp.flush();
 
     QString script = QStringLiteral("install -Dm644 \"$1\" \"$2\"");
-    if (rebuildGrub) {
+    if (postApplyHook == QLatin1String("grub-mkconfig")) {
         script += QStringLiteral(" && if command -v grub-mkconfig >/dev/null 2>&1; then grub-mkconfig -o /boot/grub/grub.cfg; fi");
     }
     QProcess proc;
@@ -458,7 +588,7 @@ bool ConfigBackend::applyDirect(const QString &id, const QString &content)
     }
 
     if (item.value(QStringLiteral("privileged")).toBool()) {
-        if (!writeFilePrivileged(path, content, id == QLatin1String("grub.default"))) {
+        if (!writeFilePrivileged(path, content, item.value(QStringLiteral("postApplyHook")).toString())) {
             Q_EMIT changed();
             return false;
         }

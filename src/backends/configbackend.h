@@ -5,11 +5,10 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// Unified configuration & systemd service manager for Meo Settings.
-// User-scoped configs (paru, yay, OmniStore) are written atomically with backup.
-// System-scoped configs (/etc/pacman.conf, /etc/default/grub, modprobe) and
-// system systemd units validate input first and delegate privileged writes via
-// pkexec (or SystemTransaction1) with automatic backup and rollback support.
+// Dynamic `meo-config/v1` declarative configuration & systemd service engine.
+// Loads JSON schemas from /usr/share/meo-settings/configs/ and
+// ~/.local/share/meo-settings/configs/ so adding or updating package schemas
+// updates Meo Settings without recompiling it.
 class ConfigBackend final : public BackendBase
 {
     Q_OBJECT
@@ -28,7 +27,9 @@ public:
     QString statusMessage() const { return m_statusMessage; }
     int revision() const { return m_revision; }
 
+    Q_INVOKABLE void reloadSchemas();
     Q_INVOKABLE QVariantMap read(const QString &id) const;
+    Q_INVOKABLE QVariantList schemaSections(const QString &id) const;
     Q_INVOKABLE QVariantMap readFields(const QString &id) const;
     Q_INVOKABLE QString composeFromFields(const QString &id, const QVariantMap &fields) const;
     Q_INVOKABLE QVariantMap validate(const QString &id, const QString &content) const;
@@ -54,7 +55,7 @@ Q_SIGNALS:
 private:
     QVariantMap configuration(const QString &id) const;
     QString backupPathFor(const QString &id) const;
-    bool writeFilePrivileged(const QString &path, const QString &content, bool rebuildGrub);
+    bool writeFilePrivileged(const QString &path, const QString &content, const QString &postApplyHook);
     static QString unitSafetyTier(const QString &unitName);
 
     QVariantList m_configurations;
