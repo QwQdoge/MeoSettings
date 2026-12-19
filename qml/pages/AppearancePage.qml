@@ -285,7 +285,7 @@ Item {
 
         MeoCard {
             width: parent.width
-            type: "filled"
+            type: "elevated"
 
             Column {
                 width: parent.width
