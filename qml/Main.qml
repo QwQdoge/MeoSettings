@@ -232,8 +232,9 @@ ApplicationWindow {
                                 qsTr("Top-bar status and Quick Settings tile layout")),
                 sidebarCategoryRow("apps"),
                 sidebarCategoryRow("accounts"),
-                sidebarEntryRow("background-services", qsTr("Services"),
-                                qsTr("Background services and session components")),
+                sidebarCategoryRow("system"),
+                sidebarEntryRow("system-center", qsTr("System config & services"),
+                                qsTr("Pacman, GRUB, AUR, GameMode, and systemd services")),
                 sidebarEntryRow("language", qsTr("Language & region"),
                                 qsTr("UI language, locale, formats, and regional settings"))
             ]
