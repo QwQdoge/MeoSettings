@@ -66,7 +66,6 @@ Item {
 
     Component.onCompleted: {
         loadConfig("pacman.conf")
-        ConfigBackend.refreshSystemdUnits("system")
     }
 
     ApplyToast { id: toast }
