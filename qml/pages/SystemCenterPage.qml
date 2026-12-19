@@ -36,6 +36,8 @@ Item {
         const out = []
         for (let i = 0; i < list.length; ++i) {
             const c = list[i]
+            if (c.available === false)
+                continue
             if (String(c.source || "schema") !== "schema")
                 continue
             if (q !== "") {

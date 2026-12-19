@@ -247,6 +247,44 @@ QStringList normalizedAppTokens(const QString &appId, const QString &appName)
     pushToken(appName);
     return tokens;
 }
+
+QSet<QString> detectGpuVendors()
+{
+    QSet<QString> vendors;
+    const QDir drm(QStringLiteral("/sys/class/drm"));
+    for (const QFileInfo &entry : drm.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString name = entry.fileName();
+        if (!name.startsWith(QLatin1String("card")) || name.contains(QLatin1Char('-')))
+            continue;
+        const QString vendor = readTextFile(entry.filePath() + QStringLiteral("/device/vendor")).trimmed().toLower();
+        if (vendor == QLatin1String("0x10de"))
+            vendors.insert(QStringLiteral("nvidia"));
+        else if (vendor == QLatin1String("0x1002"))
+            vendors.insert(QStringLiteral("amd"));
+        else if (vendor == QLatin1String("0x8086"))
+            vendors.insert(QStringLiteral("intel"));
+    }
+    return vendors;
+}
+
+bool evaluateWhenCondition(const QJsonObject &whenObj, const QSet<QString> &gpuVendors, const QString &configPath)
+{
+    if (whenObj.isEmpty())
+        return true;
+    const QString reqGpu = whenObj.value(QStringLiteral("gpuVendor")).toString().trimmed().toLower();
+    if (!reqGpu.isEmpty()) {
+        // Show if matching GPU hardware is detected, or if the user already has that config file.
+        if (!gpuVendors.contains(reqGpu) && !QFileInfo::exists(configPath))
+            return false;
+    }
+    const QString reqCmd = whenObj.value(QStringLiteral("command")).toString().trimmed();
+    if (!reqCmd.isEmpty() && QStandardPaths::findExecutable(reqCmd).isEmpty() && !QFileInfo::exists(configPath))
+        return false;
+    const QString reqFile = whenObj.value(QStringLiteral("fileExists")).toString().trimmed();
+    if (!reqFile.isEmpty() && !QFileInfo::exists(expandSchemaPath(reqFile)))
+        return false;
+    return true;
+}
 } // namespace
 
 ConfigBackend::ConfigBackend(QObject *parent)
@@ -274,6 +312,7 @@ void ConfigBackend::reloadSchemas()
     searchDirs << QStringLiteral("/root/projects/meo-config-schemas/schemas");
 
     QMap<QString, QVariantMap> byId;
+    const QSet<QString> gpuVendors = detectGpuVendors();
     for (const QString &dirPath : searchDirs) {
         QDir dir(dirPath);
         if (!dir.exists())
@@ -317,6 +356,8 @@ void ConfigBackend::reloadSchemas()
             }
 
             const QString scope = obj.value(QStringLiteral("scope")).toString(QStringLiteral("user"));
+            const QString expandedPath = expandSchemaPath(obj.value(QStringLiteral("path")).toString());
+            const bool available = evaluateWhenCondition(obj.value(QStringLiteral("when")).toObject(), gpuVendors, expandedPath);
             byId.insert(id, QVariantMap{
                 {QStringLiteral("id"), id},
                 {QStringLiteral("appId"), obj.value(QStringLiteral("appId")).toString()},
@@ -326,7 +367,7 @@ void ConfigBackend::reloadSchemas()
                 {QStringLiteral("title"), localizedString(obj, QStringLiteral("title"), localeName)},
                 {QStringLiteral("subtitle"), localizedString(obj, QStringLiteral("subtitle"), localeName)},
                 {QStringLiteral("icon"), obj.value(QStringLiteral("icon")).toString(QStringLiteral("tune"))},
-                {QStringLiteral("path"), expandSchemaPath(obj.value(QStringLiteral("path")).toString())},
+                {QStringLiteral("path"), expandedPath},
                 {QStringLiteral("format"), format},
                 {QStringLiteral("module"), obj.value(QStringLiteral("module")).toString()},
                 {QStringLiteral("scope"), scope},
@@ -334,6 +375,7 @@ void ConfigBackend::reloadSchemas()
                 {QStringLiteral("managedBy"), obj.value(QStringLiteral("managedBy")).toString(QStringLiteral("Meo"))},
                 {QStringLiteral("postApplyHook"), obj.value(QStringLiteral("postApplyHook")).toString()},
                 {QStringLiteral("documentation"), obj.value(QStringLiteral("documentation")).toString()},
+                {QStringLiteral("available"), available},
                 {QStringLiteral("supported"), supported},
                 {QStringLiteral("unsupportedReason"), unsupportedReason},
                 {QStringLiteral("sections"), std::move(sections)},
@@ -358,6 +400,7 @@ void ConfigBackend::reloadSchemas()
             {QStringLiteral("privileged"), true},
             {QStringLiteral("managedBy"), QStringLiteral("Meo")},
             {QStringLiteral("documentation"), QStringLiteral("https://wiki.archlinux.org/title/NVIDIA")},
+            {QStringLiteral("available"), gpuVendors.contains(QStringLiteral("nvidia")) || QFileInfo::exists(QString::fromLatin1(kNvidiaFallbackPath))},
             {QStringLiteral("supported"), true},
             {QStringLiteral("unsupportedReason"), QString()},
             {QStringLiteral("sections"), QVariantList{}},
