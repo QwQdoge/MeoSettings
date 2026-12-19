@@ -64,7 +64,9 @@ Item {
                 "icon": c.icon || (src === "schema" ? "tune" : "description"),
                 "tone": c.supported === false ? "neutral" : (src === "schema" ? "primary" : "secondary"),
                 "trailingKind": "status",
-                "trailingText": formatBadge(c)
+                "trailingText": formatBadge(c),
+                "statusShowsChevron": true,
+                "interactive": true
             })
         }
         return out
@@ -124,7 +126,7 @@ Item {
             : ConfigBackend.composeFromFields(activeConfigId, fieldValues)
         const ok = ConfigBackend.applyDirect(activeConfigId, content)
         bannerTone = ok ? "info" : "error"
-        bannerText = ConfigBackend.statusMessage
+        bannerText = ok ? ConfigBackend.statusMessage : (ConfigBackend.error || ConfigBackend.statusMessage || qsTr("Failed to save configuration."))
         if (ok) {
             currentConfig = ConfigBackend.read(activeConfigId)
             fieldValues = ConfigBackend.readFields(activeConfigId)
@@ -135,8 +137,14 @@ Item {
     function restoreCurrentBackup() {
         const ok = ConfigBackend.restoreBackup(activeConfigId)
         bannerTone = ok ? "info" : "error"
-        bannerText = ConfigBackend.statusMessage
+        bannerText = ok ? ConfigBackend.statusMessage : (ConfigBackend.error || ConfigBackend.statusMessage || qsTr("Failed to restore backup."))
         if (ok) loadConfig(activeConfigId)
+    }
+
+    function runUnitAction(unitName, actionName) {
+        const ok = ConfigBackend.controlUnit(unitName, actionName, unitScope)
+        bannerTone = ok ? "info" : "error"
+        bannerText = ok ? ConfigBackend.statusMessage : (ConfigBackend.error || ConfigBackend.statusMessage || qsTr("Service action failed."))
     }
 
     function ensureSystemdLoaded() {
@@ -842,31 +850,19 @@ Item {
                             MeoButton {
                                 text: modelData.active === "active" ? qsTr("Restart") : qsTr("Start")
                                 type: "tonal"
-                                onClicked: {
-                                    const ok = ConfigBackend.controlUnit(modelData.unit, modelData.active === "active" ? "restart" : "start", root.unitScope)
-                                    root.bannerTone = ok ? "info" : "error"
-                                    root.bannerText = ConfigBackend.statusMessage
-                                }
+                                onClicked: root.runUnitAction(modelData.unit, modelData.active === "active" ? "restart" : "start")
                             }
                             MeoButton {
                                 visible: modelData.active === "active" && modelData.safetyTier !== "core"
                                 text: qsTr("Stop")
                                 type: "outlined"
-                                onClicked: {
-                                    const ok = ConfigBackend.controlUnit(modelData.unit, "stop", root.unitScope)
-                                    root.bannerTone = ok ? "info" : "error"
-                                    root.bannerText = ConfigBackend.statusMessage
-                                }
+                                onClicked: root.runUnitAction(modelData.unit, "stop")
                             }
                             MeoButton {
                                 text: modelData.unitFileState === "enabled" ? qsTr("Disable") : qsTr("Enable")
                                 type: "text"
                                 visible: modelData.safetyTier !== "core"
-                                onClicked: {
-                                    const ok = ConfigBackend.controlUnit(modelData.unit, modelData.unitFileState === "enabled" ? "disable" : "enable", root.unitScope)
-                                    root.bannerTone = ok ? "info" : "error"
-                                    root.bannerText = ConfigBackend.statusMessage
-                                }
+                                onClicked: root.runUnitAction(modelData.unit, modelData.unitFileState === "enabled" ? "disable" : "enable")
                             }
                             MeoButton {
                                 text: qsTr("Logs")

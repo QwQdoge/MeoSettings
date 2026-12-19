@@ -15,6 +15,7 @@
 #include <QTemporaryFile>
 
 #include <algorithm>
+#include <unistd.h>
 #include <utility>
 
 namespace
@@ -1103,8 +1104,9 @@ void ConfigBackend::apply(const QString &id, const QString &content)
 
 bool ConfigBackend::writeFilePrivileged(const QString &path, const QString &content, const QString &postApplyHook)
 {
-    const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
-    if (pkexec.isEmpty()) {
+    const bool alreadyRoot = (::geteuid() == 0);
+    const QString pkexec = alreadyRoot ? QString() : QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+    if (!alreadyRoot && pkexec.isEmpty()) {
         setError(tr("Polkit (pkexec) is not installed, so system files cannot be modified."));
         return false;
     }
@@ -1121,7 +1123,11 @@ bool ConfigBackend::writeFilePrivileged(const QString &path, const QString &cont
         script += QStringLiteral(" && if command -v grub-mkconfig >/dev/null 2>&1; then grub-mkconfig -o /boot/grub/grub.cfg; fi");
     }
     QProcess proc;
-    proc.start(pkexec, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), script, QStringLiteral("meo-config-apply"), tmp.fileName(), path});
+    if (alreadyRoot) {
+        proc.start(QStringLiteral("/bin/sh"), {QStringLiteral("-c"), script, QStringLiteral("meo-config-apply"), tmp.fileName(), path});
+    } else {
+        proc.start(pkexec, {QStringLiteral("/bin/sh"), QStringLiteral("-c"), script, QStringLiteral("meo-config-apply"), tmp.fileName(), path});
+    }
     if (!proc.waitForFinished(120000) || proc.exitCode() != 0) {
         setError(tr("Applying %1 was cancelled or failed.").arg(path));
         return false;
@@ -1371,6 +1377,8 @@ bool ConfigBackend::controlUnit(const QString &unit, const QString &action, cons
     QProcess proc;
     if (scope == QLatin1String("user")) {
         proc.start(systemctl, {QStringLiteral("--user"), action, unit});
+    } else if (::geteuid() == 0) {
+        proc.start(systemctl, {action, unit});
     } else {
         const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
         if (pkexec.isEmpty()) {
