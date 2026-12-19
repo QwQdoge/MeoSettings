@@ -2,13 +2,20 @@
 
 #include "../core/backendbase.h"
 
+#include <QStringList>
 #include <QVariantList>
 #include <QVariantMap>
 
-// Dynamic `meo-config/v1` declarative configuration & systemd service engine.
-// Loads JSON schemas from /usr/share/meo-settings/configs/ and
-// ~/.local/share/meo-settings/configs/ so adding or updating package schemas
-// updates Meo Settings without recompiling it.
+// Dynamic `meo-config/v1` declarative configuration, universal app config
+// discovery, and systemd service engine.
+//
+// 1. Loads curated JSON schemas from /usr/share/meo-settings/configs/ and
+//    ~/.local/share/meo-settings/configs/ so adding or updating package schemas
+//    updates Meo Settings without recompiling it.
+// 2. Auto-discovers user/app configuration files in ~/.config/ (and on-demand
+//    for any appId/appName/hintPaths passed from Applications or OmniStore),
+//    synthesizing graphical forms for supported structured formats (INI/JSON/ENV)
+//    and explicitly marking unsupported formats (TOML/YAML/scripts) as unsupported.
 class ConfigBackend final : public BackendBase
 {
     Q_OBJECT
@@ -28,6 +35,9 @@ public:
     int revision() const { return m_revision; }
 
     Q_INVOKABLE void reloadSchemas();
+    Q_INVOKABLE QVariantMap openAppConfig(const QString &appId,
+                                          const QString &appName = QString(),
+                                          const QStringList &hintPaths = {});
     Q_INVOKABLE QVariantMap read(const QString &id) const;
     Q_INVOKABLE QVariantList schemaSections(const QString &id) const;
     Q_INVOKABLE QVariantMap readFields(const QString &id) const;
@@ -54,6 +64,11 @@ Q_SIGNALS:
 
 private:
     QVariantMap configuration(const QString &id) const;
+    QVariantMap buildDiscoveredConfig(const QString &filePath,
+                                      const QString &appKey,
+                                      const QString &displayAppName) const;
+    void scanUserConfigs();
+    QVariantList synthesizeSections(const QVariantMap &cfg) const;
     QString backupPathFor(const QString &id) const;
     bool writeFilePrivileged(const QString &path, const QString &content, const QString &postApplyHook);
     static QString unitSafetyTier(const QString &unitName);

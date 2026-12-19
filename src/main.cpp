@@ -208,7 +208,9 @@ int main(int argc, char *argv[])
             qCritical() << "The application deep link needs an appId or appName.";
             return EXIT_FAILURE;
         }
-        deepLinkRoute = QStringLiteral("applications");
+        deepLinkRoute = (requestedApplicationSection == QStringLiteral("config"))
+            ? QStringLiteral("system-center")
+            : QStringLiteral("applications");
     }
 
     // The default follows the device locale. The command-line choice exists

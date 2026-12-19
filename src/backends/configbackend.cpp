@@ -10,6 +10,7 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 
@@ -147,6 +148,104 @@ QJsonObject writeJsonPath(QJsonObject obj, const QStringList &parts, int idx, co
     }
     return obj;
 }
+
+QString prettifyAppName(QString raw)
+{
+    raw.replace(QLatin1Char('_'), QLatin1Char(' '));
+    raw.replace(QLatin1Char('-'), QLatin1Char(' '));
+    if (!raw.isEmpty())
+        raw[0] = raw[0].toUpper();
+    return raw;
+}
+
+bool isIgnoredConfigDirName(const QString &name)
+{
+    static const QStringList ignored = {
+        QStringLiteral("cache"), QStringLiteral("gpucache"), QStringLiteral("code cache"),
+        QStringLiteral("cacheddata"), QStringLiteral("logs"), QStringLiteral("crashpad"),
+        QStringLiteral("blob_storage"), QStringLiteral("session storage"),
+        QStringLiteral("local storage"), QStringLiteral("indexeddb"),
+        QStringLiteral("cookies"), QStringLiteral("dconf"), QStringLiteral("pulse"),
+        QStringLiteral("ibus"), QStringLiteral("systemd"), QStringLiteral("autostart"),
+        QStringLiteral("menus"), QStringLiteral("mime"), QStringLiteral("fontconfig"),
+    };
+    return name.startsWith(QLatin1Char('.')) || ignored.contains(name.toLower());
+}
+
+bool isCandidateConfigFile(const QFileInfo &fi)
+{
+    if (!fi.isFile() || fi.size() <= 0 || fi.size() > 256 * 1024)
+        return false;
+    const QString name = fi.fileName();
+    const QString lower = name.toLower();
+    if (lower.startsWith(QLatin1Char('.')) || lower.endsWith(QStringLiteral(".bak"))
+        || lower.endsWith(QStringLiteral(".old")) || lower.endsWith(QStringLiteral(".log"))
+        || lower.endsWith(QStringLiteral(".lock")) || lower.endsWith(QStringLiteral(".db"))
+        || lower.endsWith(QStringLiteral(".sqlite")) || lower.endsWith(QStringLiteral(".png"))
+        || lower.endsWith(QStringLiteral(".jpg")) || lower.endsWith(QStringLiteral(".svg"))
+        || lower.endsWith(QStringLiteral(".desktop")) || lower.endsWith(QStringLiteral(".cache")))
+        return false;
+
+    const QString ext = fi.suffix().toLower();
+    if (ext == QLatin1String("json") || ext == QLatin1String("ini")
+        || ext == QLatin1String("conf") || ext == QLatin1String("cfg")
+        || ext == QLatin1String("env") || ext == QLatin1String("toml")
+        || ext == QLatin1String("yaml") || ext == QLatin1String("yml")
+        || ext == QLatin1String("lua") || ext == QLatin1String("kdl"))
+        return true;
+    if (lower.endsWith(QStringLiteral("rc")) && lower.size() > 2)
+        return true;
+    if (lower == QLatin1String("config") || lower == QLatin1String("settings"))
+        return true;
+    return false;
+}
+
+bool looksLikeIniContent(const QString &content)
+{
+    int kvLines = 0;
+    int nonEmpty = 0;
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    for (const QString &raw : lines) {
+        const QString t = raw.trimmed();
+        if (t.isEmpty() || t.startsWith(QLatin1Char('#')) || t.startsWith(QLatin1Char(';')))
+            continue;
+        ++nonEmpty;
+        if (t.startsWith(QLatin1Char('[')) && t.endsWith(QLatin1Char(']'))) {
+            ++kvLines;
+        } else if (t.contains(QLatin1Char('='))) {
+            const QString key = t.section(QLatin1Char('='), 0, 0).trimmed();
+            if (!key.isEmpty() && !key.contains(QLatin1Char(' ')) && !key.contains(QLatin1Char('{')))
+                ++kvLines;
+        }
+        if (nonEmpty >= 20)
+            break;
+    }
+    return kvLines > 0 && kvLines * 2 >= nonEmpty;
+}
+
+QStringList normalizedAppTokens(const QString &appId, const QString &appName)
+{
+    QStringList tokens;
+    auto pushToken = [&tokens](QString t) {
+        t = t.trimmed().toLower();
+        if (t.isEmpty() || tokens.contains(t))
+            return;
+        tokens.push_back(t);
+        const QString compact = QString(t).remove(QLatin1Char(' ')).remove(QLatin1Char('-')).remove(QLatin1Char('_'));
+        if (!compact.isEmpty() && !tokens.contains(compact))
+            tokens.push_back(compact);
+    };
+    pushToken(appId);
+    if (appId.contains(QLatin1Char('.'))) {
+        const QString tail = appId.section(QLatin1Char('.'), -1);
+        pushToken(tail);
+    }
+    if (appId.endsWith(QStringLiteral(".desktop"), Qt::CaseInsensitive)) {
+        pushToken(appId.left(appId.size() - 8));
+    }
+    pushToken(appName);
+    return tokens;
+}
 } // namespace
 
 ConfigBackend::ConfigBackend(QObject *parent)
@@ -220,6 +319,8 @@ void ConfigBackend::reloadSchemas()
             byId.insert(id, QVariantMap{
                 {QStringLiteral("id"), id},
                 {QStringLiteral("appId"), obj.value(QStringLiteral("appId")).toString()},
+                {QStringLiteral("source"), QStringLiteral("schema")},
+                {QStringLiteral("category"), scope == QLatin1String("system") ? QStringLiteral("system") : QStringLiteral("app")},
                 {QStringLiteral("order"), obj.value(QStringLiteral("order")).toInt(100)},
                 {QStringLiteral("title"), localizedString(obj, QStringLiteral("title"), localeName)},
                 {QStringLiteral("subtitle"), localizedString(obj, QStringLiteral("subtitle"), localeName)},
@@ -243,6 +344,8 @@ void ConfigBackend::reloadSchemas()
     if (!byId.contains(QStringLiteral("nvidia.modprobe"))) {
         byId.insert(QStringLiteral("nvidia.modprobe"), QVariantMap{
             {QStringLiteral("id"), QStringLiteral("nvidia.modprobe")},
+            {QStringLiteral("source"), QStringLiteral("schema")},
+            {QStringLiteral("category"), QStringLiteral("system")},
             {QStringLiteral("order"), 80},
             {QStringLiteral("title"), tr("NVIDIA")},
             {QStringLiteral("subtitle"), tr("Kernel module parameters for NVIDIA DRM modeset")},
@@ -269,8 +372,447 @@ void ConfigBackend::reloadSchemas()
     for (const QVariantMap &m : sorted) {
         m_configurations.push_back(m);
     }
+    scanUserConfigs();
     ++m_revision;
     Q_EMIT changed();
+}
+
+QVariantMap ConfigBackend::buildDiscoveredConfig(const QString &filePath,
+                                                 const QString &appKey,
+                                                 const QString &displayAppName) const
+{
+    const QFileInfo fi(filePath);
+    const QString ext = fi.suffix().toLower();
+    const QString content = readTextFile(filePath);
+    if (content.contains(QChar::Null))
+        return {};
+
+    QString format;
+    bool supported = false;
+    QString unsupportedReason;
+
+    if (ext == QLatin1String("json")) {
+        QJsonParseError err{};
+        const QJsonDocument doc = QJsonDocument::fromJson(content.toUtf8(), &err);
+        if (err.error == QJsonParseError::NoError && doc.isObject()) {
+            format = QStringLiteral("json");
+            supported = true;
+        } else {
+            format = QStringLiteral("json");
+            supported = false;
+            unsupportedReason = tr("This JSON file is not a flat/nested object or contains comments (JSONC), which is not supported for graphical form editing.");
+        }
+    } else if (ext == QLatin1String("env")) {
+        format = QStringLiteral("env");
+        supported = true;
+    } else if (ext == QLatin1String("toml")) {
+        format = QStringLiteral("toml");
+        supported = false;
+        unsupportedReason = tr("TOML format is not supported for graphical editing yet. You can inspect or edit the raw file with automatic backup.");
+    } else if (ext == QLatin1String("yaml") || ext == QLatin1String("yml")) {
+        format = QStringLiteral("yaml");
+        supported = false;
+        unsupportedReason = tr("YAML format is not supported for graphical editing yet. You can inspect or edit the raw file with automatic backup.");
+    } else if (ext == QLatin1String("lua") || ext == QLatin1String("kdl") || ext == QLatin1String("sh")) {
+        format = ext;
+        supported = false;
+        unsupportedReason = tr("Format '%1' is not supported for graphical editing. You can inspect or edit the raw file.").arg(ext.toUpper());
+    } else if (ext == QLatin1String("ini") || ext == QLatin1String("cfg")
+               || ext == QLatin1String("conf") || fi.fileName().toLower().endsWith(QStringLiteral("rc"))
+               || fi.fileName().compare(QStringLiteral("config"), Qt::CaseInsensitive) == 0) {
+        if (looksLikeIniContent(content)) {
+            format = QStringLiteral("ini");
+            supported = true;
+        } else {
+            format = ext.isEmpty() ? QStringLiteral("custom") : ext;
+            supported = false;
+            unsupportedReason = tr("This configuration file uses custom syntax that is not supported for graphical editing. You can inspect or edit the raw file.");
+        }
+    } else {
+        return {};
+    }
+
+    QString slug = appKey.toLower() + QLatin1Char('_') + fi.fileName().toLower();
+    slug.replace(QRegularExpression(QStringLiteral("[^a-z0-9._-]")), QStringLiteral("_"));
+    const QString id = QStringLiteral("discovered:") + slug;
+    const QString appTitle = displayAppName.isEmpty() ? prettifyAppName(appKey) : displayAppName;
+    const QString title = (fi.fileName().compare(appKey, Qt::CaseInsensitive) == 0
+                           || fi.fileName().compare(appKey + QStringLiteral("rc"), Qt::CaseInsensitive) == 0)
+        ? appTitle
+        : QStringLiteral("%1 · %2").arg(appTitle, fi.fileName());
+
+    const bool isSystemPath = filePath.startsWith(QStringLiteral("/etc/"));
+    return QVariantMap{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("appId"), appKey.toLower()},
+        {QStringLiteral("source"), QStringLiteral("discovered")},
+        {QStringLiteral("category"), QStringLiteral("app")},
+        {QStringLiteral("order"), 500},
+        {QStringLiteral("title"), title},
+        {QStringLiteral("subtitle"), supported
+             ? tr("Auto-detected %1 configuration").arg(format.toUpper())
+             : tr("Detected %1 file (raw view only)").arg(format.toUpper())},
+        {QStringLiteral("icon"), supported ? QStringLiteral("tune") : QStringLiteral("description")},
+        {QStringLiteral("path"), fi.absoluteFilePath()},
+        {QStringLiteral("format"), format},
+        {QStringLiteral("scope"), isSystemPath ? QStringLiteral("system") : QStringLiteral("user")},
+        {QStringLiteral("privileged"), isSystemPath},
+        {QStringLiteral("managedBy"), QStringLiteral("Auto-detected")},
+        {QStringLiteral("supported"), supported},
+        {QStringLiteral("unsupportedReason"), unsupportedReason},
+        {QStringLiteral("sections"), QVariantList{}},
+    };
+}
+
+void ConfigBackend::scanUserConfigs()
+{
+    QSet<QString> existingPaths;
+    QSet<QString> existingIds;
+    for (const QVariant &v : m_configurations) {
+        const QVariantMap m = v.toMap();
+        existingIds.insert(m.value(QStringLiteral("id")).toString());
+        const QString p = m.value(QStringLiteral("path")).toString();
+        if (!p.isEmpty()) {
+            const QString canon = QFileInfo(p).canonicalFilePath();
+            existingPaths.insert(canon.isEmpty() ? QFileInfo(p).absoluteFilePath() : canon);
+        }
+    }
+
+    const QString configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QDir rootDir(configHome);
+    if (!rootDir.exists())
+        return;
+
+    QList<QVariantMap> discovered;
+    constexpr int kMaxDiscovered = 80;
+
+    auto tryRegister = [&](const QFileInfo &fi, const QString &appKey, const QString &displayName) {
+        if (discovered.size() >= kMaxDiscovered)
+            return;
+        if (!isCandidateConfigFile(fi))
+            return;
+        const QString canon = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+        if (existingPaths.contains(canon))
+            return;
+        const QVariantMap cfg = buildDiscoveredConfig(fi.absoluteFilePath(), appKey, displayName);
+        if (cfg.isEmpty())
+            return;
+        const QString id = cfg.value(QStringLiteral("id")).toString();
+        if (existingIds.contains(id))
+            return;
+        existingPaths.insert(canon);
+        existingIds.insert(id);
+        discovered.push_back(cfg);
+    };
+
+    // 1. Top-level files in ~/.config (e.g. meo-shellrc, kdeglobals, kwinrc, gamemode.ini)
+    for (const QFileInfo &fi : rootDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
+        QString key = fi.completeBaseName();
+        if (key.endsWith(QStringLiteral("rc")) && key.size() > 2)
+            key.chop(2);
+        tryRegister(fi, key, prettifyAppName(key));
+    }
+
+    // 2. First-level app directories in ~/.config/<app>/
+    for (const QFileInfo &dirInfo : rootDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QString appDirName = dirInfo.fileName();
+        if (isIgnoredConfigDirName(appDirName))
+            continue;
+        QDir appDir(dirInfo.absoluteFilePath());
+        int perAppCount = 0;
+        for (const QFileInfo &fi : appDir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (perAppCount >= 3)
+                break;
+            const int before = discovered.size();
+            tryRegister(fi, appDirName, prettifyAppName(appDirName));
+            if (discovered.size() > before)
+                ++perAppCount;
+        }
+    }
+
+    std::sort(discovered.begin(), discovered.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        const bool sa = a.value(QStringLiteral("supported")).toBool();
+        const bool sb = b.value(QStringLiteral("supported")).toBool();
+        if (sa != sb)
+            return sa;
+        return a.value(QStringLiteral("title")).toString().compare(b.value(QStringLiteral("title")).toString(), Qt::CaseInsensitive) < 0;
+    });
+    for (const QVariantMap &cfg : discovered) {
+        m_configurations.push_back(cfg);
+    }
+}
+
+QVariantList ConfigBackend::synthesizeSections(const QVariantMap &cfg) const
+{
+    const QString format = cfg.value(QStringLiteral("format")).toString();
+    const QString content = readTextFile(cfg.value(QStringLiteral("path")).toString());
+    if (content.isEmpty())
+        return {};
+
+    QVariantList sections;
+    if (format == QLatin1String("json")) {
+        const QJsonObject root = QJsonDocument::fromJson(content.toUtf8()).object();
+        QVariantList generalFields;
+        const QStringList topKeys = root.keys();
+        for (const QString &k : topKeys) {
+            const QJsonValue v = root.value(k);
+            if (v.isBool()) {
+                generalFields.push_back(QVariantMap{
+                    {QStringLiteral("key"), k},
+                    {QStringLiteral("type"), QStringLiteral("toggle")},
+                    {QStringLiteral("label"), prettifyAppName(k)},
+                    {QStringLiteral("description"), k},
+                    {QStringLiteral("icon"), QStringLiteral("tune")},
+                    {QStringLiteral("default"), v.toBool()},
+                });
+            } else if (v.isDouble() || v.isString()) {
+                generalFields.push_back(QVariantMap{
+                    {QStringLiteral("key"), k},
+                    {QStringLiteral("type"), QStringLiteral("text")},
+                    {QStringLiteral("valueKind"), v.isDouble() ? QStringLiteral("number") : QStringLiteral("string")},
+                    {QStringLiteral("label"), prettifyAppName(k)},
+                    {QStringLiteral("description"), k},
+                    {QStringLiteral("icon"), QStringLiteral("edit")},
+                    {QStringLiteral("default"), v.isDouble() ? QString::number(v.toDouble()) : v.toString()},
+                });
+            } else if (v.isObject()) {
+                QVariantList subFields;
+                const QJsonObject sub = v.toObject();
+                for (const QString &sk : sub.keys()) {
+                    const QJsonValue sv = sub.value(sk);
+                    const QString dotKey = k + QLatin1Char('.') + sk;
+                    if (sv.isBool()) {
+                        subFields.push_back(QVariantMap{
+                            {QStringLiteral("key"), dotKey},
+                            {QStringLiteral("type"), QStringLiteral("toggle")},
+                            {QStringLiteral("label"), prettifyAppName(sk)},
+                            {QStringLiteral("description"), dotKey},
+                            {QStringLiteral("icon"), QStringLiteral("tune")},
+                            {QStringLiteral("default"), sv.toBool()},
+                        });
+                    } else if (sv.isDouble() || sv.isString()) {
+                        subFields.push_back(QVariantMap{
+                            {QStringLiteral("key"), dotKey},
+                            {QStringLiteral("type"), QStringLiteral("text")},
+                            {QStringLiteral("valueKind"), sv.isDouble() ? QStringLiteral("number") : QStringLiteral("string")},
+                            {QStringLiteral("label"), prettifyAppName(sk)},
+                            {QStringLiteral("description"), dotKey},
+                            {QStringLiteral("icon"), QStringLiteral("edit")},
+                            {QStringLiteral("default"), sv.isDouble() ? QString::number(sv.toDouble()) : sv.toString()},
+                        });
+                    }
+                    if (subFields.size() >= 30)
+                        break;
+                }
+                if (!subFields.isEmpty()) {
+                    sections.push_back(QVariantMap{
+                        {QStringLiteral("title"), prettifyAppName(k)},
+                        {QStringLiteral("fields"), std::move(subFields)},
+                    });
+                }
+            }
+            if (generalFields.size() >= 40)
+                break;
+        }
+        if (!generalFields.isEmpty()) {
+            sections.prepend(QVariantMap{
+                {QStringLiteral("title"), tr("General")},
+                {QStringLiteral("fields"), std::move(generalFields)},
+            });
+        }
+        return sections;
+    }
+
+    if (format == QLatin1String("ini") || format == QLatin1String("env")) {
+        QMap<QString, QVariantList> grouped;
+        QStringList sectionOrder;
+        QString currentSection = tr("General");
+        QSet<QString> seenKeys;
+        int totalFields = 0;
+
+        for (const QString &rawLine : content.split(QLatin1Char('\n'))) {
+            if (totalFields >= 60)
+                break;
+            const QString line = rawLine.trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || line.startsWith(QLatin1Char(';')))
+                continue;
+            if (format == QLatin1String("ini") && line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+                currentSection = line.mid(1, line.size() - 2).trimmed();
+                if (!sectionOrder.contains(currentSection))
+                    sectionOrder.push_back(currentSection);
+                continue;
+            }
+            const int eq = line.indexOf(QLatin1Char('='));
+            if (eq <= 0)
+                continue;
+            const QString key = line.left(eq).trimmed();
+            QString val = line.mid(eq + 1).trimmed();
+            if (key.isEmpty() || seenKeys.contains(key))
+                continue;
+            seenKeys.insert(key);
+            if (!sectionOrder.contains(currentSection))
+                sectionOrder.push_back(currentSection);
+
+            const bool isBool = (val.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0
+                                 || val.compare(QStringLiteral("false"), Qt::CaseInsensitive) == 0);
+            const bool quoted = (val.size() >= 2 && val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"')));
+            if (quoted)
+                val = val.mid(1, val.size() - 2);
+
+            QVariantMap field{
+                {QStringLiteral("key"), key},
+                {QStringLiteral("section"), currentSection == tr("General") ? QString() : currentSection},
+                {QStringLiteral("label"), prettifyAppName(key)},
+                {QStringLiteral("description"), key},
+                {QStringLiteral("icon"), isBool ? QStringLiteral("tune") : QStringLiteral("edit")},
+                {QStringLiteral("quoted"), quoted},
+            };
+            if (isBool && format == QLatin1String("ini")) {
+                field.insert(QStringLiteral("type"), QStringLiteral("toggle"));
+                field.insert(QStringLiteral("default"), val.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0);
+            } else {
+                field.insert(QStringLiteral("type"), QStringLiteral("text"));
+                field.insert(QStringLiteral("default"), val);
+            }
+            grouped[currentSection].push_back(std::move(field));
+            ++totalFields;
+        }
+        for (const QString &sec : sectionOrder) {
+            if (!grouped.value(sec).isEmpty()) {
+                sections.push_back(QVariantMap{
+                    {QStringLiteral("title"), sec},
+                    {QStringLiteral("fields"), grouped.value(sec)},
+                });
+            }
+        }
+    }
+    return sections;
+}
+
+QVariantMap ConfigBackend::openAppConfig(const QString &appId,
+                                         const QString &appName,
+                                         const QStringList &hintPaths)
+{
+    const QStringList tokens = normalizedAppTokens(appId, appName);
+    const QString displayTitle = !appName.trimmed().isEmpty() ? appName.trimmed() : appId.trimmed();
+    QStringList matchedIds;
+
+    auto matchesEntry = [&](const QVariantMap &cfg) -> bool {
+        const QString id = cfg.value(QStringLiteral("id")).toString().toLower();
+        const QString cfgAppId = cfg.value(QStringLiteral("appId")).toString().toLower();
+        const QString title = cfg.value(QStringLiteral("title")).toString().toLower();
+        const QString path = cfg.value(QStringLiteral("path")).toString().toLower();
+        for (const QString &tok : tokens) {
+            if (id == tok || id.startsWith(tok + QLatin1Char('.')) || cfgAppId == tok
+                || title == tok || title.startsWith(tok + QStringLiteral(" "))
+                || id == QStringLiteral("discovered:") + tok
+                || id.startsWith(QStringLiteral("discovered:") + tok + QLatin1Char('_'))) {
+                return true;
+            }
+            if (!tok.isEmpty() && tok.size() >= 3
+                && (path.contains(QLatin1Char('/') + tok + QLatin1Char('/'))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral("rc"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".conf"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".ini"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".json")))) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // 1. Check curated schemas first, then already-discovered configs.
+    for (const QVariant &v : m_configurations) {
+        const QVariantMap cfg = v.toMap();
+        if (matchesEntry(cfg))
+            matchedIds.push_back(cfg.value(QStringLiteral("id")).toString());
+    }
+
+    // 2. If hintPaths were passed (e.g. from OmniStore) or nothing matched yet, probe disk on demand.
+    QSet<QString> existingPaths;
+    for (const QVariant &v : m_configurations) {
+        const QString p = v.toMap().value(QStringLiteral("path")).toString();
+        if (!p.isEmpty())
+            existingPaths.insert(QFileInfo(p).absoluteFilePath());
+    }
+
+    QStringList probeTargets = hintPaths;
+    const QString configHome = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    for (const QString &tok : tokens) {
+        probeTargets << (configHome + QLatin1Char('/') + tok)
+                     << (configHome + QLatin1Char('/') + tok + QStringLiteral("rc"))
+                     << (configHome + QLatin1Char('/') + tok + QStringLiteral(".conf"))
+                     << (configHome + QLatin1Char('/') + tok + QStringLiteral(".ini"))
+                     << (configHome + QLatin1Char('/') + tok + QStringLiteral(".json"))
+                     << (QStringLiteral("/etc/") + tok + QStringLiteral(".conf"))
+                     << (QStringLiteral("/etc/") + tok);
+    }
+
+    bool added = false;
+    for (const QString &rawTarget : probeTargets) {
+        const QFileInfo target(expandSchemaPath(rawTarget));
+        if (!target.exists())
+            continue;
+        QList<QFileInfo> files;
+        if (target.isFile()) {
+            files.push_back(target);
+        } else if (target.isDir()) {
+            QDir d(target.absoluteFilePath());
+            for (const QFileInfo &fi : d.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Name)) {
+                if (files.size() >= 4)
+                    break;
+                if (isCandidateConfigFile(fi))
+                    files.push_back(fi);
+            }
+        }
+        for (const QFileInfo &fi : files) {
+            if (!isCandidateConfigFile(fi))
+                continue;
+            const QString absPath = fi.absoluteFilePath();
+            if (existingPaths.contains(absPath)) {
+                for (const QVariant &v : m_configurations) {
+                    const QVariantMap m = v.toMap();
+                    if (QFileInfo(m.value(QStringLiteral("path")).toString()).absoluteFilePath() == absPath) {
+                        const QString existingId = m.value(QStringLiteral("id")).toString();
+                        if (!matchedIds.contains(existingId))
+                            matchedIds.push_back(existingId);
+                    }
+                }
+                continue;
+            }
+            const QString appKey = !tokens.isEmpty() ? tokens.first() : fi.completeBaseName().toLower();
+            const QVariantMap cfg = buildDiscoveredConfig(absPath, appKey, displayTitle);
+            if (!cfg.isEmpty()) {
+                existingPaths.insert(absPath);
+                m_configurations.push_back(cfg);
+                matchedIds.push_back(cfg.value(QStringLiteral("id")).toString());
+                added = true;
+            }
+        }
+    }
+
+    if (added) {
+        ++m_revision;
+        Q_EMIT changed();
+    }
+
+    if (!matchedIds.isEmpty()) {
+        return QVariantMap{
+            {QStringLiteral("found"), true},
+            {QStringLiteral("id"), matchedIds.first()},
+            {QStringLiteral("ids"), matchedIds},
+            {QStringLiteral("appName"), displayTitle},
+        };
+    }
+
+    return QVariantMap{
+        {QStringLiteral("found"), false},
+        {QStringLiteral("appId"), appId},
+        {QStringLiteral("appName"), displayTitle},
+        {QStringLiteral("message"),
+         tr("No editable configuration files were found for %1 in ~/.config or /etc. Some apps store settings only in a database or only create config files after first launch.")
+             .arg(displayTitle.isEmpty() ? tr("this application") : displayTitle)},
+    };
 }
 
 QVariantList ConfigBackend::configurations() const { return m_configurations; }
@@ -288,7 +830,15 @@ QVariantMap ConfigBackend::configuration(const QString &id) const
 
 QVariantList ConfigBackend::schemaSections(const QString &id) const
 {
-    return configuration(id).value(QStringLiteral("sections")).toList();
+    const QVariantMap cfg = configuration(id);
+    if (cfg.isEmpty() || !cfg.value(QStringLiteral("supported")).toBool())
+        return {};
+    const QVariantList explicitSections = cfg.value(QStringLiteral("sections")).toList();
+    if (!explicitSections.isEmpty())
+        return explicitSections;
+    if (cfg.value(QStringLiteral("source")).toString() == QLatin1String("discovered"))
+        return synthesizeSections(cfg);
+    return {};
 }
 
 QString ConfigBackend::backupPathFor(const QString &id) const
@@ -332,7 +882,7 @@ QVariantMap ConfigBackend::readFields(const QString &id) const
         ? QJsonDocument::fromJson(content.toUtf8()).object()
         : QJsonObject{};
 
-    for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+    for (const QVariant &secVar : schemaSections(id)) {
         for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
             const QVariantMap f = fldVar.toMap();
             const QString key = f.value(QStringLiteral("key")).toString();
@@ -348,6 +898,8 @@ QVariantMap ConfigBackend::readFields(const QString &id) const
                     values.insert(key, jv.toBool(defVal.toBool()));
                 else if (type == QLatin1String("slider"))
                     values.insert(key, jv.toInt(defVal.toInt()));
+                else if (jv.isDouble())
+                    values.insert(key, QString::number(jv.toDouble()));
                 else
                     values.insert(key, jv.toString(defVal.toString()));
             } else if (format == QLatin1String("ini")) {
@@ -401,18 +953,28 @@ QString ConfigBackend::composeFromFields(const QString &id, const QVariantMap &f
     const QString format = meta.value(QStringLiteral("format")).toString();
     QString content = readTextFile(meta.value(QStringLiteral("path")).toString());
 
+    const QVariantList sections = schemaSections(id);
+
     if (format == QLatin1String("json")) {
         QJsonObject obj = QJsonDocument::fromJson(content.toUtf8()).object();
-        for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+        for (const QVariant &secVar : sections) {
             for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
                 const QVariantMap f = fldVar.toMap();
                 const QString key = f.value(QStringLiteral("key")).toString();
                 const QString type = f.value(QStringLiteral("type")).toString();
                 const QVariant val = fields.contains(key) ? fields.value(key) : f.value(QStringLiteral("default"));
                 QJsonValue jv;
-                if (type == QLatin1String("toggle")) jv = val.toBool();
-                else if (type == QLatin1String("slider")) jv = val.toInt();
-                else jv = val.toString();
+                if (type == QLatin1String("toggle")) {
+                    jv = val.toBool();
+                } else if (type == QLatin1String("slider")) {
+                    jv = val.toInt();
+                } else if (f.value(QStringLiteral("valueKind")).toString() == QLatin1String("number")) {
+                    bool ok = false;
+                    const double num = val.toString().toDouble(&ok);
+                    jv = ok ? QJsonValue(num) : QJsonValue(val.toString());
+                } else {
+                    jv = val.toString();
+                }
                 obj = writeJsonPath(obj, key.split(QLatin1Char('.'), Qt::SkipEmptyParts), 0, jv);
             }
         }
@@ -422,7 +984,7 @@ QString ConfigBackend::composeFromFields(const QString &id, const QVariantMap &f
     if (format == QLatin1String("modprobe")) {
         const QString mod = meta.value(QStringLiteral("module"), QStringLiteral("nvidia_drm")).toString();
         QStringList opts;
-        for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+        for (const QVariant &secVar : sections) {
             for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
                 const QVariantMap f = fldVar.toMap();
                 const QString key = f.value(QStringLiteral("key")).toString();
@@ -434,7 +996,7 @@ QString ConfigBackend::composeFromFields(const QString &id, const QVariantMap &f
                               : QStringLiteral("options %1 %2\n").arg(mod, opts.join(QLatin1Char(' ')));
     }
 
-    for (const QVariant &secVar : meta.value(QStringLiteral("sections")).toList()) {
+    for (const QVariant &secVar : sections) {
         for (const QVariant &fldVar : secVar.toMap().value(QStringLiteral("fields")).toList()) {
             const QVariantMap f = fldVar.toMap();
             const QString key = f.value(QStringLiteral("key")).toString();
@@ -492,7 +1054,8 @@ QVariantMap ConfigBackend::validate(const QString &id, const QString &content) c
     if (item.isEmpty()) {
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), tr("Unknown configuration provider.")}};
     }
-    if (!item.value(QStringLiteral("supported")).toBool()) {
+    if (!item.value(QStringLiteral("supported")).toBool()
+        && item.value(QStringLiteral("source")).toString() != QLatin1String("discovered")) {
         return {{QStringLiteral("valid"), false}, {QStringLiteral("error"), item.value(QStringLiteral("unsupportedReason")).toString()}};
     }
     if (content.contains(QChar::Null) || content.size() > 64 * 1024) {

@@ -36,11 +36,20 @@ Item {
                     model: [{"title": modelData.label, "subtitle": modelData.detail, "trailingKind": "toggle", "checked": modelData.enabled, "enabled": modelData.editable}]
                     onRowToggled: (index, checked, row) => AutostartBackend.setEnabled(modelData.id, checked)
                 }
-                MeoButton {
-                    visible: modelData.local
-                    text: modelData.systemEntry ? qsTr("Restore system default") : qsTr("Remove personal entry")
-                    type: "text"
-                    onClicked: { root.pendingRemoval = modelData; removal.open() }
+                Row {
+                    spacing: MeoTheme.space8
+                    MeoButton {
+                        text: qsTr("Edit config")
+                        icon.name: "tune"
+                        type: "text"
+                        onClicked: root.navigateTo("system-center#app:" + modelData.id)
+                    }
+                    MeoButton {
+                        visible: modelData.local
+                        text: modelData.systemEntry ? qsTr("Restore system default") : qsTr("Remove personal entry")
+                        type: "text"
+                        onClicked: { root.pendingRemoval = modelData; removal.open() }
+                    }
                 }
             }
         }

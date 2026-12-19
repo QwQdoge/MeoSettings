@@ -8,273 +8,639 @@ Item {
     property var navigateTo: function(route) {}
     property var rootMetrics: null
     property string focusSection: ""
+    property string requestedAppId: ""
+    property string requestedAppName: ""
 
     property string activeTab: "configs" // "configs" | "systemd"
-    property string selectedConfigId: ""
-    property var fields: ({})
-    property string rawText: ""
-    property bool showRawEditor: false
-    property string serviceSearch: ""
-    property var selectedUnit: ({})
-    property string selectedUnitLogs: ""
+    property string configFilter: "all"  // "all" | "schema" | "discovered"
+    property string configSearch: ""
+    property string activeConfigId: ""   // empty => software list; non-empty => editor view
+    property var appCandidateIds: []
+    property string missingAppName: ""
+    property string missingAppMessage: ""
 
-    readonly property var selectedConfigMeta: {
-        ConfigBackend.revision
-        const list = ConfigBackend.configurations || []
-        for (let i = 0; i < list.length; ++i)
-            if (list[i].id === selectedConfigId)
-                return list[i]
-        return list.length > 0 ? list[0] : ({})
+    property var currentConfig: ({})
+    property var currentSections: []
+    property var fieldValues: ({})
+    property bool showRawEditor: false
+    property string rawDraft: ""
+
+    property string unitSearch: ""
+    property string unitScope: "system"
+    property string selectedLogUnit: ""
+    property string selectedLogText: ""
+    property bool systemdLoaded: false
+    property string bannerText: ""
+    property string bannerTone: "info"
+
+    function formatBadge(cfg) {
+        const fmt = String(cfg.format || "custom").toUpperCase()
+        return cfg.supported === false ? qsTr("%1 · Raw only").arg(fmt) : fmt
     }
 
-    readonly property var activeSections: {
-        ConfigBackend.revision
-        return ConfigBackend.schemaSections(selectedConfigId) || []
+    function filteredConfigList(sourceFilter) {
+        const _rev = ConfigBackend.revision
+        const list = ConfigBackend.configurations || []
+        const q = configSearch.trim().toLowerCase()
+        const out = []
+        for (let i = 0; i < list.length; ++i) {
+            const c = list[i]
+            const src = String(c.source || "schema")
+            if (sourceFilter !== "" && src !== sourceFilter)
+                continue
+            if (configFilter !== "all" && src !== configFilter)
+                continue
+            if (q !== "") {
+                const hay = (String(c.title || "") + " " + String(c.id || "") + " "
+                             + String(c.appId || "") + " " + String(c.path || "") + " "
+                             + String(c.subtitle || "")).toLowerCase()
+                if (hay.indexOf(q) < 0)
+                    continue
+            }
+            out.push({
+                "configId": c.id,
+                "title": c.title || c.id,
+                "subtitle": (c.subtitle ? c.subtitle + " · " : "") + (c.path || ""),
+                "icon": c.icon || (src === "schema" ? "tune" : "description"),
+                "tone": c.supported === false ? "neutral" : (src === "schema" ? "primary" : "secondary"),
+                "trailingKind": "status",
+                "trailingText": formatBadge(c)
+            })
+        }
+        return out
     }
 
     function loadConfig(id) {
-        const list = ConfigBackend.configurations || []
-        let target = id
-        if (!target && list.length > 0)
-            target = list[0].id
-        selectedConfigId = target
-        fields = Object.assign({}, ConfigBackend.readFields(target))
-        rawText = ConfigBackend.read(target).content || ""
+        if (!id) return
+        missingAppName = ""
+        missingAppMessage = ""
+        activeConfigId = id
+        currentConfig = ConfigBackend.read(id)
+        currentSections = ConfigBackend.schemaSections(id)
+        fieldValues = ConfigBackend.readFields(id)
+        rawDraft = currentConfig.content || ""
+        showRawEditor = (currentConfig.supported === false)
+        bannerText = ""
     }
 
-    function updateField(key, val) {
-        const next = Object.assign({}, fields)
-        next[key] = val
-        fields = next
-        rawText = ConfigBackend.composeFromFields(selectedConfigId, fields)
+    function openByAppRequest(appId, appName) {
+        const res = ConfigBackend.openAppConfig(appId || "", appName || "", [])
+        if (res && res.found) {
+            appCandidateIds = res.ids || [res.id]
+            loadConfig(res.id)
+        } else {
+            activeConfigId = ""
+            appCandidateIds = []
+            missingAppName = (res && res.appName) ? res.appName : (appName || appId)
+            missingAppMessage = (res && res.message)
+                ? res.message
+                : qsTr("No editable configuration files were found for this application.")
+        }
     }
 
-    function rowModelForSection(section) {
-        const out = []
-        const list = section.fields || []
-        for (let i = 0; i < list.length; ++i) {
-            const f = list[i]
-            if (f.type === "text")
-                continue
-            const item = {
-                "id": f.key,
-                "title": f.label || f.key,
-                "subtitle": f.description || "",
-                "icon": f.icon || "tune",
-                "tone": i % 3 === 0 ? "primary" : (i % 3 === 1 ? "secondary" : "tertiary")
-            }
-            const val = root.fields[f.key] !== undefined ? root.fields[f.key] : f.default
-            if (f.type === "toggle") {
-                item.trailingKind = "toggle"
-                item.checked = val === true
-            } else if (f.type === "slider") {
-                item.trailingKind = "slider"
-                item.from = f.min !== undefined ? f.min : 0
-                item.to = f.max !== undefined ? f.max : 100
-                item.stepSize = f.step !== undefined ? f.step : 1
-                item.value = Number(val !== undefined ? val : item.from)
-                item.valueSuffix = f.suffix || ""
-            } else if (f.type === "choice") {
-                item.trailingKind = "dropdown"
-                item.options = f.options || []
-                let idx = 0
-                for (let j = 0; j < item.options.length; ++j) {
-                    if (String(item.options[j].value) === String(val)) {
-                        idx = j
-                        break
-                    }
+    function backToSoftwareList() {
+        activeConfigId = ""
+        appCandidateIds = []
+        missingAppName = ""
+        missingAppMessage = ""
+        bannerText = ""
+        showRawEditor = false
+    }
+
+    function setField(key, value) {
+        const copy = Object.assign({}, fieldValues)
+        copy[key] = value
+        fieldValues = copy
+    }
+
+    function saveCurrentConfig() {
+        if (currentConfig.supported === false && !showRawEditor) {
+            bannerTone = "warning"
+            bannerText = currentConfig.unsupportedReason || qsTr("This format is not supported for graphical editing.")
+            return
+        }
+        const content = showRawEditor
+            ? rawDraft
+            : ConfigBackend.composeFromFields(activeConfigId, fieldValues)
+        const ok = ConfigBackend.applyDirect(activeConfigId, content)
+        bannerTone = ok ? "info" : "error"
+        bannerText = ConfigBackend.statusMessage
+        if (ok) {
+            currentConfig = ConfigBackend.read(activeConfigId)
+            fieldValues = ConfigBackend.readFields(activeConfigId)
+            rawDraft = currentConfig.content || ""
+        }
+    }
+
+    function restoreCurrentBackup() {
+        const ok = ConfigBackend.restoreBackup(activeConfigId)
+        bannerTone = ok ? "info" : "error"
+        bannerText = ConfigBackend.statusMessage
+        if (ok) loadConfig(activeConfigId)
+    }
+
+    function ensureSystemdLoaded() {
+        if (!systemdLoaded) {
+            systemdLoaded = true
+            ConfigBackend.refreshSystemdUnits(unitScope)
+        }
+    }
+
+    function applyInitialFocus() {
+        if (requestedAppId !== "" || requestedAppName !== "") {
+            activeTab = "configs"
+            openByAppRequest(requestedAppId, requestedAppName)
+            return
+        }
+        if (focusSection === "systemd") {
+            activeTab = "systemd"
+            ensureSystemdLoaded()
+            return
+        }
+        if (focusSection.startsWith("app:")) {
+            activeTab = "configs"
+            openByAppRequest(focusSection.slice(4), "")
+            return
+        }
+        if (focusSection !== "") {
+            const list = ConfigBackend.configurations || []
+            for (let i = 0; i < list.length; ++i) {
+                if (list[i].id === focusSection) {
+                    activeTab = "configs"
+                    appCandidateIds = [focusSection]
+                    loadConfig(focusSection)
+                    return
                 }
-                item.currentIndex = idx
             }
-            out.push(item)
+            activeTab = "configs"
+            openByAppRequest(focusSection, "")
+        }
+    }
+
+    function filteredUnits() {
+        const list = ConfigBackend.systemdUnits || []
+        const q = unitSearch.trim().toLowerCase()
+        if (q === "") return list.slice(0, 80)
+        const out = []
+        for (let i = 0; i < list.length && out.length < 80; ++i) {
+            const u = list[i]
+            if (String(u.unit).toLowerCase().indexOf(q) >= 0 || String(u.description).toLowerCase().indexOf(q) >= 0)
+                out.push(u)
         }
         return out
     }
 
-    function textFieldsForSection(section) {
+    function choiceLabels(options) {
         const out = []
-        const list = section.fields || []
-        for (let i = 0; i < list.length; ++i)
-            if (list[i].type === "text")
-                out.push(list[i])
+        const arr = options || []
+        for (let i = 0; i < arr.length; ++i) out.push(String(arr[i].label || arr[i].value || ""))
         return out
     }
 
-    readonly property var filteredUnits: {
-        ConfigBackend.revision
-        const q = serviceSearch.trim().toLowerCase()
-        const all = ConfigBackend.systemdUnits || []
-        const out = []
-        for (let i = 0; i < all.length; ++i) {
-            const u = all[i]
-            if (q !== "" && String(u.unit).toLowerCase().indexOf(q) < 0
-                    && String(u.description || "").toLowerCase().indexOf(q) < 0)
-                continue
-            out.push({
-                "title": u.unit,
-                "subtitle": u.description !== "" ? u.description : qsTr("State: %1 · %2").arg(u.activeState).arg(u.enabledState),
-                "icon": u.tier === "critical" ? "security" : (u.active ? "play_circle" : "stop_circle"),
-                "tone": u.tier === "critical" ? "error" : (u.active ? "primary" : "neutral"),
-                "trailingKind": "status",
-                "trailingText": u.active ? qsTr("Running") : qsTr("Stopped"),
-                "unitData": u
-            })
-            if (out.length >= 60)
-                break
+    function currentChoiceLabel(options, value) {
+        const arr = options || []
+        const target = String(value === undefined || value === null ? "" : value)
+        for (let i = 0; i < arr.length; ++i) {
+            if (String(arr[i].value) === target)
+                return String(arr[i].label || arr[i].value)
         }
-        return out
+        return arr.length > 0 ? String(arr[0].label || arr[0].value) : target
     }
 
-    Component.onCompleted: {
-        loadConfig(focusSection || "")
-    }
-
-    ApplyToast { id: toast }
+    Component.onCompleted: applyInitialFocus()
 
     MeoPageLayout {
-        id: page
         anchors.fill: parent
         metricsOverride: root.rootMetrics
         title: qsTr("System Config & Services")
-        subtitle: qsTr("Schema-driven configuration manager (meo-config/v1) and systemd service control with automatic backups.")
+        subtitle: qsTr("Browse and edit system or application configurations (meo-config/v1 + auto-detected configs) and systemd services with automatic backups.")
 
-        Row {
-            spacing: MeoTheme.space8
+        // Top mode switcher
+        Flow {
+            width: parent.width
+            spacing: 8 * MeoTheme.globalScale
+
             MeoButton {
-                text: qsTr("System configs")
-                type: root.activeTab === "configs" ? "filled" : "outlined"
+                text: qsTr("App & system configs")
                 icon.name: "tune"
+                type: root.activeTab === "configs" ? "filled" : "outlined"
                 onClicked: root.activeTab = "configs"
             }
             MeoButton {
                 text: qsTr("Systemd services")
-                type: root.activeTab === "systemd" ? "filled" : "outlined"
                 icon.name: "settings_applications"
+                type: root.activeTab === "systemd" ? "filled" : "outlined"
                 onClicked: {
                     root.activeTab = "systemd"
-                    if ((ConfigBackend.systemdUnits || []).length === 0)
-                        ConfigBackend.refreshSystemdUnits(ConfigBackend.systemdScope)
+                    root.ensureSystemdLoaded()
                 }
             }
             MeoButton {
-                text: qsTr("Reload schemas")
-                type: "text"
-                icon.name: "refresh"
                 visible: root.activeTab === "configs"
+                text: qsTr("Reload schemas")
+                icon.name: "refresh"
+                type: "text"
                 onClicked: {
                     ConfigBackend.reloadSchemas()
-                    root.loadConfig(root.selectedConfigId)
-                    toast.show(qsTr("Reloaded installed meo-config/v1 schemas"))
+                    if (root.activeConfigId !== "")
+                        root.loadConfig(root.activeConfigId)
+                    root.bannerTone = "info"
+                    root.bannerText = qsTr("Reloaded %1 configuration provider(s).").arg((ConfigBackend.configurations || []).length)
                 }
             }
         }
 
         MeoBanner {
             width: parent.width
-            visible: ConfigBackend.error !== ""
-            title: qsTr("Configuration action needs attention")
-            text: ConfigBackend.error
-            icon: "error"
-            tone: "error"
+            visible: root.bannerText !== ""
+            title: root.bannerTone === "error"
+                   ? qsTr("Action failed")
+                   : (root.bannerTone === "warning" ? qsTr("Not supported") : qsTr("Applied"))
+            text: root.bannerText
+            tone: root.bannerTone
         }
 
-        // ==================== TAB 1: DYNAMIC SCHEMA CONFIG ENGINE ====================
+        // ============================================================
+        // TAB 1A: CONFIGURABLE SOFTWARE LIST (default entry from menu)
+        // ============================================================
         Column {
             width: parent.width
-            visible: root.activeTab === "configs"
-            spacing: MeoTheme.space16
+            visible: root.activeTab === "configs" && root.activeConfigId === "" && root.missingAppMessage === ""
+            spacing: 16 * MeoTheme.globalScale
+
+            MeoSearchBar {
+                width: parent.width
+                placeholder: qsTr("Search configurable software, packages, or config paths…")
+                visualStyle: "settings"
+                text: root.configSearch
+                onTextChanged: root.configSearch = text
+            }
 
             Flow {
                 width: parent.width
-                spacing: MeoTheme.space8
-                Repeater {
-                    model: ConfigBackend.configurations
-                    delegate: MeoButton {
-                        required property var modelData
-                        text: modelData.title
-                        type: root.selectedConfigId === modelData.id ? "tonal" : "outlined"
-                        size: "s"
-                        icon.name: modelData.icon || "tune"
-                        onClicked: root.loadConfig(modelData.id)
-                    }
+                spacing: 8 * MeoTheme.globalScale
+                MeoChip {
+                    type: "filter"
+                    label: qsTr("All (%1)").arg((ConfigBackend.configurations || []).length)
+                    selected: root.configFilter === "all"
+                    onClicked: root.configFilter = "all"
+                }
+                MeoChip {
+                    type: "filter"
+                    label: qsTr("System & Schemas")
+                    selected: root.configFilter === "schema"
+                    onClicked: root.configFilter = "schema"
+                }
+                MeoChip {
+                    type: "filter"
+                    label: qsTr("Detected Apps (~/.config)")
+                    selected: root.configFilter === "discovered"
+                    onClicked: root.configFilter = "discovered"
                 }
             }
 
-            MeoCard {
+            MeoSettingsGroup {
                 width: parent.width
-                type: "elevated"
-                Column {
-                    width: parent.width
-                    spacing: MeoTheme.space6
-                    MeoText {
-                        width: parent.width
-                        text: root.selectedConfigMeta.title || root.selectedConfigId
-                        typeRole: "title"
-                        typeSize: "small"
-                        emphasized: true
-                        color: MeoTheme.contentOnSurface
-                    }
-                    MeoText {
-                        width: parent.width
-                        text: (root.selectedConfigMeta.subtitle || "") + " · " + (root.selectedConfigMeta.path || "")
-                        typeRole: "body"
-                        typeSize: "small"
-                        color: MeoTheme.contentOnSurfaceVariant
-                        wrapMode: Text.WordWrap
+                readonly property var rows: root.filteredConfigList("schema")
+                visible: rows.length > 0
+                title: qsTr("System & curated app schemas")
+                subtitle: qsTr("Powered by meo-config/v1 packages. Click any item to edit graphically.")
+                model: rows
+                onRowActivated: (index, row) => {
+                    root.appCandidateIds = [row.configId]
+                    root.loadConfig(row.configId)
+                }
+            }
+
+            MeoSettingsGroup {
+                width: parent.width
+                readonly property var rows: root.filteredConfigList("discovered")
+                visible: rows.length > 0
+                title: qsTr("Detected application configurations")
+                subtitle: qsTr("Auto-discovered from ~/.config. Structured INI, JSON, and ENV files open as graphical forms; unsupported formats open as raw view only.")
+                model: rows
+                onRowActivated: (index, row) => {
+                    root.appCandidateIds = [row.configId]
+                    root.loadConfig(row.configId)
+                }
+            }
+
+            MeoEmptyState {
+                width: parent.width
+                height: 220 * MeoTheme.globalScale
+                visible: root.filteredConfigList("").length === 0
+                icon: "search_off"
+                title: qsTr("No matching configurations")
+                description: qsTr("Try another app name or reload schemas.")
+            }
+        }
+
+        // ============================================================
+        // TAB 1B: HONEST EMPTY STATE WHEN AN APP HAS NO CONFIG FILES
+        // ============================================================
+        Column {
+            width: parent.width
+            visible: root.activeTab === "configs" && root.activeConfigId === "" && root.missingAppMessage !== ""
+            spacing: 12 * MeoTheme.globalScale
+
+            MeoButton {
+                text: qsTr("All configurable software")
+                icon.name: "arrow_back"
+                type: "tonal"
+                onClicked: root.backToSoftwareList()
+            }
+
+            MeoEmptyState {
+                width: parent.width
+                height: 260 * MeoTheme.globalScale
+                icon: "folder_off"
+                title: qsTr("No configuration files found for %1").arg(root.missingAppName || qsTr("this app"))
+                description: root.missingAppMessage
+            }
+        }
+
+        // ============================================================
+        // TAB 1C: GRAPHICAL CONFIG EDITOR FOR SELECTED SOFTWARE
+        // ============================================================
+        Column {
+            width: parent.width
+            visible: root.activeTab === "configs" && root.activeConfigId !== ""
+            spacing: 16 * MeoTheme.globalScale
+
+            RowLayout {
+                width: parent.width
+                spacing: 8 * MeoTheme.globalScale
+                MeoButton {
+                    text: qsTr("Back to software list")
+                    icon.name: "arrow_back"
+                    type: "tonal"
+                    onClicked: root.backToSoftwareList()
+                }
+                Item { Layout.fillWidth: true }
+                MeoText {
+                    text: root.currentConfig.source === "discovered"
+                          ? qsTr("Auto-detected · %1").arg(String(root.currentConfig.format || "").toUpperCase())
+                          : qsTr("Schema · %1").arg(String(root.currentConfig.format || "").toUpperCase())
+                    typeRole: "label"
+                    typeSize: "medium"
+                    color: MeoTheme.primary
+                }
+            }
+
+            // Multi-file switcher when an app has multiple config files
+            Flow {
+                width: parent.width
+                visible: root.appCandidateIds.length > 1
+                spacing: 8 * MeoTheme.globalScale
+                Repeater {
+                    model: root.appCandidateIds
+                    delegate: MeoChip {
+                        required property string modelData
+                        readonly property var cfg: ConfigBackend.read(modelData)
+                        type: "filter"
+                        label: cfg.title || modelData
+                        selected: root.activeConfigId === modelData
+                        onClicked: root.loadConfig(modelData)
                     }
                 }
             }
 
-            // Explicitly state when a schema format is unsupported
+            // Selected config header
+            Column {
+                width: parent.width
+                spacing: 4 * MeoTheme.globalScale
+                MeoText {
+                    text: root.currentConfig.title || ""
+                    typeRole: "title"
+                    typeSize: "medium"
+                    emphasized: true
+                    color: MeoTheme.contentOnSurface
+                }
+                MeoText {
+                    width: parent.width
+                    text: (root.currentConfig.subtitle || "") + (root.currentConfig.path ? " · " + root.currentConfig.path : "")
+                    typeRole: "body"
+                    typeSize: "small"
+                    color: MeoTheme.contentOnSurfaceVariant
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            // Explicit warning when format is unsupported for graphical editing
             MeoBanner {
                 width: parent.width
-                visible: root.selectedConfigMeta.supported === false
-                title: qsTr("Graphical editing is not supported for this configuration")
-                text: root.selectedConfigMeta.unsupportedReason || qsTr("This schema format is not supported by the current engine.")
-                icon: "warning"
+                visible: root.currentConfig.supported === false
+                title: qsTr("Graphical editing is not supported for this format")
+                text: root.currentConfig.unsupportedReason
+                      || qsTr("This configuration format is not supported for graphical form editing. You can still inspect or edit the raw file below with automatic backup.")
                 tone: "warning"
             }
 
-            // Dynamic sections generated directly from meo-config/v1 JSON schemas
+            // Dynamic sections rendered from schema OR auto-synthesized from INI/JSON/ENV
             Repeater {
-                model: root.selectedConfigMeta.supported !== false ? root.activeSections : []
+                model: root.currentConfig.supported === false ? [] : root.currentSections
                 delegate: Column {
-                    id: secBlock
+                    id: sectionBlock
                     required property var modelData
-                    readonly property var groupRows: root.rowModelForSection(modelData)
-                    readonly property var textFields: root.textFieldsForSection(modelData)
                     width: parent.width
-                    spacing: MeoTheme.space12
+                    spacing: 8 * MeoTheme.globalScale
 
-                    MeoSettingsGroup {
+                    MeoText {
                         width: parent.width
-                        visible: secBlock.groupRows.length > 0
-                        title: secBlock.modelData.title || ""
-                        model: secBlock.groupRows
-                        onRowToggled: (index, checked, row) => root.updateField(row.id, checked)
-                        onRowSliderMoved: (index, value, row) => root.updateField(row.id, Math.round(value))
-                        onRowDropdownSelected: (index, optionIndex, value, row) => {
-                            if (row.options && optionIndex >= 0 && optionIndex < row.options.length)
-                                root.updateField(row.id, String(row.options[optionIndex].value))
-                        }
+                        text: sectionBlock.modelData.title || ""
+                        visible: text !== ""
+                        typeRole: "title"
+                        typeSize: "small"
+                        emphasized: true
+                        color: MeoTheme.primary
                     }
 
                     MeoCard {
                         width: parent.width
-                        visible: secBlock.textFields.length > 0
-                        type: "elevated"
+                        type: "filled"
+                        padding: 0
+                        clip: true
+
                         Column {
                             width: parent.width
-                            spacing: MeoTheme.space12
+                            spacing: 0
+
                             Repeater {
-                                model: secBlock.textFields
-                                delegate: MeoTextField {
+                                model: sectionBlock.modelData.fields || []
+                                delegate: Item {
+                                    id: fieldRow
                                     required property var modelData
+                                    required property int index
+                                    readonly property string fKey: String(modelData.key || "")
+                                    readonly property string fType: String(modelData.type || "text")
+                                    readonly property var fVal: root.fieldValues[fKey] !== undefined
+                                                                ? root.fieldValues[fKey]
+                                                                : modelData["default"]
                                     width: parent.width
-                                    label: modelData.label || modelData.key
-                                    supportingText: modelData.description || ""
-                                    text: String(root.fields[modelData.key] !== undefined ? root.fields[modelData.key] : (modelData.default || ""))
-                                    onTextEdited: root.updateField(modelData.key, text)
+                                    implicitHeight: fType === "toggle"
+                                                    ? toggleRow.implicitHeight
+                                                    : (fType === "slider"
+                                                       ? sliderCol.implicitHeight + 24 * MeoTheme.globalScale
+                                                       : (fType === "choice"
+                                                          ? choiceCol.implicitHeight + 24 * MeoTheme.globalScale
+                                                          : textCol.implicitHeight + 24 * MeoTheme.globalScale))
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        height: 1
+                                        visible: fieldRow.index > 0
+                                        color: MeoTheme.outlineVariant
+                                        opacity: 0.35
+                                    }
+
+                                    MeoSettingsRow {
+                                        id: toggleRow
+                                        anchors.fill: parent
+                                        visible: fieldRow.fType === "toggle"
+                                        title: fieldRow.modelData.label || fieldRow.fKey
+                                        subtitle: fieldRow.modelData.description || ""
+                                        leadingIcon: fieldRow.modelData.icon || "tune"
+                                        trailingKind: "toggle"
+                                        checked: Boolean(fieldRow.fVal)
+                                        onToggled: (v) => root.setField(fieldRow.fKey, v)
+                                    }
+
+                                    Column {
+                                        id: sliderCol
+                                        visible: fieldRow.fType === "slider"
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 16 * MeoTheme.globalScale
+                                        anchors.rightMargin: 16 * MeoTheme.globalScale
+                                        spacing: 8 * MeoTheme.globalScale
+
+                                        RowLayout {
+                                            width: parent.width
+                                            spacing: 12 * MeoTheme.globalScale
+                                            MeoIcon {
+                                                icon: fieldRow.modelData.icon || "tune"
+                                                size: 20 * MeoTheme.globalScale
+                                                color: MeoTheme.contentOnSurfaceVariant
+                                            }
+                                            Column {
+                                                Layout.fillWidth: true
+                                                MeoText {
+                                                    text: fieldRow.modelData.label || fieldRow.fKey
+                                                    typeRole: "title"
+                                                    typeSize: "small"
+                                                    color: MeoTheme.contentOnSurface
+                                                }
+                                                MeoText {
+                                                    text: fieldRow.modelData.description || ""
+                                                    visible: text !== ""
+                                                    typeRole: "body"
+                                                    typeSize: "small"
+                                                    color: MeoTheme.contentOnSurfaceVariant
+                                                }
+                                            }
+                                            MeoText {
+                                                text: String(Math.round(Number(fieldRow.fVal || 0)))
+                                                      + (fieldRow.modelData.unit ? " " + fieldRow.modelData.unit : "")
+                                                typeRole: "label"
+                                                typeSize: "medium"
+                                                color: MeoTheme.contentOnSurfaceVariant
+                                            }
+                                        }
+
+                                        MeoSlider {
+                                            width: parent.width
+                                            expressive: true
+                                            size: "s"
+                                            from: Number(fieldRow.modelData.min !== undefined ? fieldRow.modelData.min : 0)
+                                            to: Number(fieldRow.modelData.max !== undefined ? fieldRow.modelData.max : 100)
+                                            stepSize: Number(fieldRow.modelData.step !== undefined ? fieldRow.modelData.step : 1)
+                                            value: Number(fieldRow.fVal !== undefined ? fieldRow.fVal : from)
+                                            onMoved: root.setField(fieldRow.fKey, Math.round(value))
+                                        }
+                                    }
+
+                                    Column {
+                                        id: choiceCol
+                                        visible: fieldRow.fType === "choice"
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 16 * MeoTheme.globalScale
+                                        anchors.rightMargin: 16 * MeoTheme.globalScale
+                                        spacing: 8 * MeoTheme.globalScale
+
+                                        RowLayout {
+                                            width: parent.width
+                                            spacing: 12 * MeoTheme.globalScale
+                                            MeoIcon {
+                                                icon: fieldRow.modelData.icon || "tune"
+                                                size: 20 * MeoTheme.globalScale
+                                                color: MeoTheme.contentOnSurfaceVariant
+                                            }
+                                            Column {
+                                                Layout.fillWidth: true
+                                                MeoText {
+                                                    text: fieldRow.modelData.label || fieldRow.fKey
+                                                    typeRole: "title"
+                                                    typeSize: "small"
+                                                    color: MeoTheme.contentOnSurface
+                                                }
+                                                MeoText {
+                                                    text: fieldRow.modelData.description || ""
+                                                    visible: text !== ""
+                                                    typeRole: "body"
+                                                    typeSize: "small"
+                                                    color: MeoTheme.contentOnSurfaceVariant
+                                                }
+                                            }
+                                        }
+
+                                        MeoExposedDropdown {
+                                            width: parent.width
+                                            type: "outlined"
+                                            model: root.choiceLabels(fieldRow.modelData.options)
+                                            text: root.currentChoiceLabel(fieldRow.modelData.options, fieldRow.fVal)
+                                            onSelected: (idx) => {
+                                                const opts = fieldRow.modelData.options || []
+                                                if (idx >= 0 && idx < opts.length)
+                                                    root.setField(fieldRow.fKey, opts[idx].value)
+                                            }
+                                        }
+                                    }
+
+                                    Column {
+                                        id: textCol
+                                        visible: fieldRow.fType !== "toggle" && fieldRow.fType !== "slider" && fieldRow.fType !== "choice"
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 16 * MeoTheme.globalScale
+                                        anchors.rightMargin: 16 * MeoTheme.globalScale
+                                        spacing: 6 * MeoTheme.globalScale
+
+                                        MeoText {
+                                            text: fieldRow.modelData.label || fieldRow.fKey
+                                            typeRole: "title"
+                                            typeSize: "small"
+                                            color: MeoTheme.contentOnSurface
+                                        }
+                                        MeoText {
+                                            text: fieldRow.modelData.description || ""
+                                            visible: text !== ""
+                                            typeRole: "body"
+                                            typeSize: "small"
+                                            color: MeoTheme.contentOnSurfaceVariant
+                                        }
+                                        MeoTextField {
+                                            width: parent.width
+                                            text: String(fieldRow.fVal || "")
+                                            placeholder: String(fieldRow.modelData.placeholder || "")
+                                            onTextChanged: root.setField(fieldRow.fKey, text)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -282,195 +648,235 @@ Item {
                 }
             }
 
+            // Action buttons
             Flow {
                 width: parent.width
-                visible: root.selectedConfigMeta.supported !== false
-                spacing: MeoTheme.space8
+                spacing: 8 * MeoTheme.globalScale
+
                 MeoButton {
-                    text: root.selectedConfigMeta.privileged ? qsTr("Save & apply (admin)") : qsTr("Save configuration")
-                    type: "filled"
+                    text: root.currentConfig.privileged
+                          ? qsTr("Save & apply (admin)")
+                          : (root.showRawEditor ? qsTr("Save raw file") : qsTr("Save configuration"))
                     icon.name: "save"
-                    onClicked: {
-                        if (ConfigBackend.applyDirect(root.selectedConfigId, root.rawText)) {
-                            root.loadConfig(root.selectedConfigId)
-                            toast.show(ConfigBackend.statusMessage)
-                        }
-                    }
+                    type: "filled"
+                    enabled: root.currentConfig.supported !== false || root.showRawEditor
+                    onClicked: root.saveCurrentConfig()
                 }
                 MeoButton {
                     text: root.showRawEditor ? qsTr("Hide raw file") : qsTr("View / edit raw file")
-                    type: "outlined"
                     icon.name: "code"
-                    onClicked: root.showRawEditor = !root.showRawEditor
+                    type: "outlined"
+                    onClicked: {
+                        if (!root.showRawEditor && root.currentConfig.supported !== false)
+                            root.rawDraft = ConfigBackend.composeFromFields(root.activeConfigId, root.fieldValues)
+                        root.showRawEditor = !root.showRawEditor
+                    }
                 }
                 MeoButton {
-                    text: qsTr("Rollback backup")
-                    type: "tonal"
-                    visible: { ConfigBackend.revision; return ConfigBackend.hasBackup(root.selectedConfigId) }
+                    visible: root.currentConfig.hasBackup === true
+                    text: qsTr("Restore backup")
                     icon.name: "history"
-                    onClicked: {
-                        if (ConfigBackend.restoreBackup(root.selectedConfigId)) {
-                            root.loadConfig(root.selectedConfigId)
-                            toast.show(ConfigBackend.statusMessage)
-                        }
-                    }
+                    type: "tonal"
+                    onClicked: root.restoreCurrentBackup()
                 }
             }
 
+            // Raw file editor
             MeoCard {
                 width: parent.width
                 visible: root.showRawEditor
                 type: "outlined"
+                padding: 12 * MeoTheme.globalScale
+
                 Column {
                     width: parent.width
-                    spacing: MeoTheme.space8
+                    spacing: 8 * MeoTheme.globalScale
                     MeoText {
-                        text: qsTr("Raw configuration (%1)").arg(root.selectedConfigMeta.path || "")
+                        text: qsTr("Raw file (%1)").arg(root.currentConfig.path || "")
                         typeRole: "label"
-                        typeSize: "large"
-                        emphasized: true
-                        color: MeoTheme.contentOnSurface
+                        typeSize: "medium"
+                        color: MeoTheme.contentOnSurfaceVariant
                     }
-                    MeoTextArea {
+                    ScrollView {
                         width: parent.width
-                        height: 220 * MeoTheme.globalScale
-                        text: root.rawText
-                        onTextChanged: root.rawText = text
+                        height: 260 * MeoTheme.globalScale
+                        TextArea {
+                            text: root.rawDraft
+                            font.family: "monospace"
+                            font.pixelSize: 13 * MeoTheme.globalScale
+                            color: MeoTheme.contentOnSurface
+                            wrapMode: TextArea.NoWrap
+                            onTextChanged: root.rawDraft = text
+                        }
                     }
                 }
             }
         }
 
-        // ==================== TAB 2: SYSTEMD SERVICES & LOGS ====================
+        // ============================================================
+        // TAB 2: GRAPHICAL SYSTEMD SERVICES
+        // ============================================================
         Column {
             width: parent.width
             visible: root.activeTab === "systemd"
-            spacing: MeoTheme.space12
+            spacing: 12 * MeoTheme.globalScale
 
             Flow {
                 width: parent.width
-                spacing: MeoTheme.space8
-                MeoButton {
-                    text: qsTr("System services")
-                    type: ConfigBackend.systemdScope === "system" ? "tonal" : "outlined"
-                    size: "s"
-                    onClicked: ConfigBackend.refreshSystemdUnits("system")
+                spacing: 8 * MeoTheme.globalScale
+                MeoChip {
+                    type: "filter"
+                    label: qsTr("System services")
+                    selected: root.unitScope === "system"
+                    onClicked: {
+                        root.unitScope = "system"
+                        ConfigBackend.refreshSystemdUnits("system")
+                    }
                 }
-                MeoButton {
-                    text: qsTr("User services")
-                    type: ConfigBackend.systemdScope === "user" ? "tonal" : "outlined"
-                    size: "s"
-                    onClicked: ConfigBackend.refreshSystemdUnits("user")
+                MeoChip {
+                    type: "filter"
+                    label: qsTr("User services")
+                    selected: root.unitScope === "user"
+                    onClicked: {
+                        root.unitScope = "user"
+                        ConfigBackend.refreshSystemdUnits("user")
+                    }
                 }
                 MeoButton {
                     text: qsTr("Refresh")
-                    type: "text"
-                    size: "s"
                     icon.name: "refresh"
-                    onClicked: ConfigBackend.refreshSystemdUnits(ConfigBackend.systemdScope)
+                    type: "text"
+                    onClicked: ConfigBackend.refreshSystemdUnits(root.unitScope)
                 }
             }
 
             MeoTextField {
                 width: parent.width
-                label: qsTr("Filter services")
-                placeholder: qsTr("e.g. bluetooth, NetworkManager, pipewire…")
-                text: root.serviceSearch
-                onTextEdited: root.serviceSearch = text
+                placeholder: qsTr("Filter services (e.g. bluetooth, docker, sshd, NetworkManager)…")
+                text: root.unitSearch
+                onTextChanged: root.unitSearch = text
             }
 
-            MeoSettingsGroup {
+            MeoCard {
                 width: parent.width
-                title: qsTr("Services (%1)").arg(root.filteredUnits.length)
-                subtitle: qsTr("Click any service to inspect journal logs or start, stop, restart, and toggle autostart. Critical core services are protected.")
-                model: root.filteredUnits
-                onRowActivated: (index, row) => {
-                    root.selectedUnit = row.unitData || ({})
-                    root.selectedUnitLogs = ConfigBackend.readUnitLogs(root.selectedUnit.unit || "", ConfigBackend.systemdScope)
-                    unitSheet.open()
-                }
-            }
-        }
-
-        RepairEntry {
-            category: "general"
-            entryTitle: qsTr("Troubleshoot system services")
-        }
-    }
-
-    MeoSettingsTaskSheet {
-        id: unitSheet
-        popupParent: Overlay.overlay
-        title: root.selectedUnit.unit || qsTr("Service")
-        subtitle: root.selectedUnit.tier === "critical"
-                  ? qsTr("Critical core service (read-only protection active).")
-                  : qsTr("State: %1 · Autostart: %2").arg(root.selectedUnit.activeState || "").arg(root.selectedUnit.enabledState || "")
-        rejectText: qsTr("Close")
-        content: Component {
-            Column {
-                width: parent.width
-                spacing: MeoTheme.space12
-
-                Flow {
+                visible: root.selectedLogUnit !== ""
+                type: "outlined"
+                padding: 12 * MeoTheme.globalScale
+                Column {
                     width: parent.width
-                    spacing: MeoTheme.space8
-                    visible: root.selectedUnit.editable === true
-                    MeoButton {
-                        text: root.selectedUnit.active ? qsTr("Stop") : qsTr("Start")
-                        type: "filled"
-                        size: "s"
-                        onClicked: {
-                            const act = root.selectedUnit.active ? "stop" : "start"
-                            if (ConfigBackend.controlUnit(root.selectedUnit.unit, act, ConfigBackend.systemdScope)) {
-                                toast.show(ConfigBackend.statusMessage)
-                                unitSheet.close()
-                            }
-                        }
-                    }
-                    MeoButton {
-                        text: qsTr("Restart")
-                        type: "tonal"
-                        size: "s"
-                        onClicked: {
-                            if (ConfigBackend.controlUnit(root.selectedUnit.unit, "restart", ConfigBackend.systemdScope)) {
-                                toast.show(ConfigBackend.statusMessage)
-                                unitSheet.close()
-                            }
-                        }
-                    }
-                    MeoButton {
-                        text: root.selectedUnit.enabled ? qsTr("Disable autostart") : qsTr("Enable autostart")
-                        type: "outlined"
-                        size: "s"
-                        onClicked: {
-                            const act = root.selectedUnit.enabled ? "disable" : "enable"
-                            if (ConfigBackend.controlUnit(root.selectedUnit.unit, act, ConfigBackend.systemdScope)) {
-                                toast.show(ConfigBackend.statusMessage)
-                                unitSheet.close()
-                            }
-                        }
-                    }
-                }
-
-                MeoText {
-                    width: parent.width
-                    text: qsTr("Recent journal logs")
-                    typeRole: "label"
-                    typeSize: "large"
-                    emphasized: true
-                    color: MeoTheme.contentOnSurface
-                }
-
-                MeoCard {
-                    width: parent.width
-                    type: "outlined"
-                    MeoText {
+                    spacing: 8 * MeoTheme.globalScale
+                    RowLayout {
                         width: parent.width
-                        text: root.selectedUnitLogs
-                        typeRole: "body"
-                        typeSize: "small"
-                        color: MeoTheme.contentOnSurfaceVariant
-                        wrapMode: Text.WrapAnywhere
+                        MeoText {
+                            Layout.fillWidth: true
+                            text: qsTr("Journal logs · %1").arg(root.selectedLogUnit)
+                            typeRole: "title"
+                            typeSize: "small"
+                            color: MeoTheme.contentOnSurface
+                        }
+                        MeoButton {
+                            text: qsTr("Close")
+                            type: "text"
+                            onClicked: root.selectedLogUnit = ""
+                        }
+                    }
+                    ScrollView {
+                        width: parent.width
+                        height: 180 * MeoTheme.globalScale
+                        TextArea {
+                            readOnly: true
+                            text: root.selectedLogText
+                            font.family: "monospace"
+                            font.pixelSize: 12 * MeoTheme.globalScale
+                            color: MeoTheme.contentOnSurfaceVariant
+                            wrapMode: TextArea.WrapAnywhere
+                        }
+                    }
+                }
+            }
+
+            Repeater {
+                model: root.filteredUnits()
+                delegate: MeoCard {
+                    required property var modelData
+                    width: parent.width
+                    type: "filled"
+                    padding: 12 * MeoTheme.globalScale
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: 12 * MeoTheme.globalScale
+
+                        Column {
+                            Layout.fillWidth: true
+                            spacing: 2 * MeoTheme.globalScale
+                            MeoText {
+                                text: modelData.unit
+                                typeRole: "title"
+                                typeSize: "small"
+                                emphasized: true
+                                color: MeoTheme.contentOnSurface
+                            }
+                            MeoText {
+                                width: parent.width
+                                text: modelData.description || ""
+                                typeRole: "body"
+                                typeSize: "small"
+                                color: MeoTheme.contentOnSurfaceVariant
+                                elide: Text.ElideRight
+                            }
+                            MeoText {
+                                text: qsTr("State: %1 (%2) · Boot: %3%4")
+                                      .arg(modelData.active || "unknown")
+                                      .arg(modelData.sub || "-")
+                                      .arg(modelData.unitFileState || "static")
+                                      .arg(modelData.safetyTier === "core" ? qsTr(" · Core system") : "")
+                                typeRole: "label"
+                                typeSize: "small"
+                                color: modelData.active === "active" ? MeoTheme.primary : MeoTheme.contentOnSurfaceVariant
+                            }
+                        }
+
+                        Flow {
+                            spacing: 6 * MeoTheme.globalScale
+                            MeoButton {
+                                text: modelData.active === "active" ? qsTr("Restart") : qsTr("Start")
+                                type: "tonal"
+                                onClicked: {
+                                    const ok = ConfigBackend.controlUnit(modelData.unit, modelData.active === "active" ? "restart" : "start", root.unitScope)
+                                    root.bannerTone = ok ? "info" : "error"
+                                    root.bannerText = ConfigBackend.statusMessage
+                                }
+                            }
+                            MeoButton {
+                                visible: modelData.active === "active" && modelData.safetyTier !== "core"
+                                text: qsTr("Stop")
+                                type: "outlined"
+                                onClicked: {
+                                    const ok = ConfigBackend.controlUnit(modelData.unit, "stop", root.unitScope)
+                                    root.bannerTone = ok ? "info" : "error"
+                                    root.bannerText = ConfigBackend.statusMessage
+                                }
+                            }
+                            MeoButton {
+                                text: modelData.unitFileState === "enabled" ? qsTr("Disable") : qsTr("Enable")
+                                type: "text"
+                                visible: modelData.safetyTier !== "core"
+                                onClicked: {
+                                    const ok = ConfigBackend.controlUnit(modelData.unit, modelData.unitFileState === "enabled" ? "disable" : "enable", root.unitScope)
+                                    root.bannerTone = ok ? "info" : "error"
+                                    root.bannerText = ConfigBackend.statusMessage
+                                }
+                            }
+                            MeoButton {
+                                text: qsTr("Logs")
+                                type: "text"
+                                onClicked: {
+                                    root.selectedLogUnit = modelData.unit
+                                    root.selectedLogText = ConfigBackend.readUnitLogs(modelData.unit, root.unitScope)
+                                }
+                            }
+                        }
                     }
                 }
             }

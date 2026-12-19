@@ -367,6 +367,11 @@ ApplicationWindow {
             common.requestedAppId = requestedApplicationId
             common.requestedAppName = requestedApplicationName
             common.requestedSection = requestedApplicationSection
+        } else if (route === "system-center") {
+            if (section === "" && (requestedApplicationId !== "" || requestedApplicationName !== "")) {
+                common.requestedAppId = requestedApplicationId
+                common.requestedAppName = requestedApplicationName
+            }
         } else if (route.startsWith("category:") && route !== "category:privacy") {
             common.categoryId = route.slice("category:".length)
         } else if (route.startsWith("kcm:")) {

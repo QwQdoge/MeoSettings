@@ -210,19 +210,19 @@ Item {
                 "subtitle": paths.length > 0 ? paths.join(" · ") : qsTr("Application configuration location"),
                 "icon": "folder",
                 "tone": "primary",
-                "trailingKind": "status",
+                "trailingKind": "navigation",
                 "trailingText": root.formatBytes(item.bytes),
-                "interactive": false
+                "interactive": true
             })
         }
         if (rows.length === 0) {
             rows.push({
-                "title": qsTr("No verified .config location"),
-                "subtitle": qsTr("Meo does not guess configuration paths. Trusted OmniStore metadata is required."),
-                "icon": "folder_off",
-                "tone": "neutral",
-                "trailingKind": "none",
-                "interactive": false
+                "title": qsTr("Open in configuration editor"),
+                "subtitle": qsTr("Scan ~/.config and installed schemas for editable configuration files."),
+                "icon": "tune",
+                "tone": "primary",
+                "trailingKind": "navigation",
+                "interactive": true
             })
         }
         return rows
@@ -257,6 +257,25 @@ Item {
             })
         }
         return rows
+    }
+
+    function openAppConfigEditor(app) {
+        if (!app)
+            return
+        const paths = []
+        const storage = app.storage || []
+        for (let i = 0; i < storage.length; ++i) {
+            if (storage[i].id === "config" && storage[i].paths) {
+                for (let j = 0; j < storage[i].paths.length; ++j)
+                    paths.push(String(storage[i].paths[j]))
+            }
+        }
+        const targetId = String(app.id || app.name || "")
+        const targetName = String(app.name || app.id || "")
+        if (paths.length > 0)
+            ConfigBackend.openAppConfig(targetId, targetName, paths)
+        appDetails.close()
+        root.navigateTo("system-center#app:" + targetId)
     }
 
     function openApp(app) {
@@ -539,8 +558,9 @@ Item {
                 MeoSettingsGroup {
                     width: parent.width
                     title: qsTr("Configuration (.config)")
-                    subtitle: qsTr("Only paths verified by OmniStore are exposed.")
+                    subtitle: qsTr("Click to open in the graphical configuration editor, or inspect detected paths.")
                     model: root.configurationPathRows
+                    onRowActivated: root.openAppConfigEditor(root.selectedApp)
                 }
 
                 MeoSettingsGroup {
@@ -575,6 +595,12 @@ Item {
                 Flow {
                     width: parent.width
                     spacing: 8 * MeoTheme.globalScale
+                    MeoButton {
+                        text: qsTr("Edit configuration")
+                        icon.name: "tune"
+                        type: "filled"
+                        onClicked: root.openAppConfigEditor(root.selectedApp)
+                    }
                     MeoButton {
                         text: qsTr("Clear cache")
                         type: "tonal"
