@@ -78,8 +78,8 @@ Item {
         missingAppMessage = ""
         activeConfigId = id
         currentConfig = ConfigBackend.read(id)
-        currentSections = ConfigBackend.schemaSections(id)
         fieldValues = ConfigBackend.readFields(id)
+        currentSections = ConfigBackend.schemaSections(id)
         rawDraft = currentConfig.content || ""
         showRawEditor = (currentConfig.supported === false)
         bannerText = ""
@@ -279,31 +279,22 @@ Item {
             MeoSearchBar {
                 width: parent.width
                 placeholder: qsTr("Search configurable software, packages, or config paths…")
+                trailingIcon: ""
                 visualStyle: "settings"
                 text: root.configSearch
                 onTextChanged: root.configSearch = text
             }
 
-            Flow {
-                width: parent.width
-                spacing: 8 * MeoTheme.globalScale
-                MeoChip {
-                    type: "filter"
-                    label: qsTr("All (%1)").arg((ConfigBackend.configurations || []).length)
-                    selected: root.configFilter === "all"
-                    onClicked: root.configFilter = "all"
-                }
-                MeoChip {
-                    type: "filter"
-                    label: qsTr("System & Schemas")
-                    selected: root.configFilter === "schema"
-                    onClicked: root.configFilter = "schema"
-                }
-                MeoChip {
-                    type: "filter"
-                    label: qsTr("Detected Apps (~/.config)")
-                    selected: root.configFilter === "discovered"
-                    onClicked: root.configFilter = "discovered"
+            MeoSegmentedButtons {
+                size: "s"
+                model: [
+                    qsTr("All (%1)").arg((ConfigBackend.configurations || []).length),
+                    qsTr("System & Schemas"),
+                    qsTr("Detected Apps")
+                ]
+                currentIndex: root.configFilter === "schema" ? 1 : (root.configFilter === "discovered" ? 2 : 0)
+                onSelected: (idx) => {
+                    root.configFilter = idx === 1 ? "schema" : (idx === 2 ? "discovered" : "all")
                 }
             }
 
@@ -463,13 +454,15 @@ Item {
                         color: MeoTheme.primary
                     }
 
-                    MeoCard {
+                    Rectangle {
                         width: parent.width
-                        type: "filled"
-                        padding: 0
+                        implicitHeight: sectionFieldsCol.implicitHeight
+                        radius: MeoTheme.connectedGroupOuterRadius
+                        color: MeoTheme.surfaceContainerLowest
                         clip: true
 
                         Column {
+                            id: sectionFieldsCol
                             width: parent.width
                             spacing: 0
 
@@ -488,14 +481,16 @@ Item {
                                     implicitHeight: fType === "toggle"
                                                     ? toggleRow.implicitHeight
                                                     : (fType === "slider"
-                                                       ? sliderCol.implicitHeight + 24 * MeoTheme.globalScale
+                                                       ? sliderCol.implicitHeight + 28 * MeoTheme.globalScale
                                                        : (fType === "choice"
-                                                          ? choiceCol.implicitHeight + 24 * MeoTheme.globalScale
-                                                          : textCol.implicitHeight + 24 * MeoTheme.globalScale))
+                                                          ? choiceCol.implicitHeight + 28 * MeoTheme.globalScale
+                                                          : textCol.implicitHeight + 28 * MeoTheme.globalScale))
 
                                     Rectangle {
                                         anchors.left: parent.left
                                         anchors.right: parent.right
+                                        anchors.leftMargin: 16 * MeoTheme.globalScale
+                                        anchors.rightMargin: 16 * MeoTheme.globalScale
                                         anchors.top: parent.top
                                         height: 1
                                         visible: fieldRow.index > 0
@@ -512,7 +507,10 @@ Item {
                                         leadingIcon: fieldRow.modelData.icon || "tune"
                                         trailingKind: "toggle"
                                         checked: Boolean(fieldRow.fVal)
-                                        onToggled: (v) => root.setField(fieldRow.fKey, v)
+                                        onToggled: (v) => {
+                                            if (fieldRow.fType === "toggle")
+                                                root.setField(fieldRow.fKey, v)
+                                        }
                                     }
 
                                     Column {
@@ -566,7 +564,10 @@ Item {
                                             to: Number(fieldRow.modelData.max !== undefined ? fieldRow.modelData.max : 100)
                                             stepSize: Number(fieldRow.modelData.step !== undefined ? fieldRow.modelData.step : 1)
                                             value: Number(fieldRow.fVal !== undefined ? fieldRow.fVal : from)
-                                            onMoved: root.setField(fieldRow.fKey, Math.round(value))
+                                            onMoved: {
+                                                if (fieldRow.fType === "slider")
+                                                    root.setField(fieldRow.fKey, Math.round(value))
+                                            }
                                         }
                                     }
 
@@ -613,7 +614,7 @@ Item {
                                             text: root.currentChoiceLabel(fieldRow.modelData.options, fieldRow.fVal)
                                             onSelected: (idx) => {
                                                 const opts = fieldRow.modelData.options || []
-                                                if (idx >= 0 && idx < opts.length)
+                                                if (fieldRow.fType === "choice" && idx >= 0 && idx < opts.length)
                                                     root.setField(fieldRow.fKey, opts[idx].value)
                                             }
                                         }
@@ -627,26 +628,48 @@ Item {
                                         anchors.verticalCenter: parent.verticalCenter
                                         anchors.leftMargin: 16 * MeoTheme.globalScale
                                         anchors.rightMargin: 16 * MeoTheme.globalScale
-                                        spacing: 6 * MeoTheme.globalScale
+                                        spacing: 8 * MeoTheme.globalScale
 
-                                        MeoText {
-                                            text: fieldRow.modelData.label || fieldRow.fKey
-                                            typeRole: "title"
-                                            typeSize: "small"
-                                            color: MeoTheme.contentOnSurface
-                                        }
-                                        MeoText {
-                                            text: fieldRow.modelData.description || ""
-                                            visible: text !== ""
-                                            typeRole: "body"
-                                            typeSize: "small"
-                                            color: MeoTheme.contentOnSurfaceVariant
-                                        }
-                                        MeoTextField {
+                                        Column {
                                             width: parent.width
-                                            text: String(fieldRow.fVal || "")
+                                            spacing: 2 * MeoTheme.globalScale
+                                            MeoText {
+                                                text: fieldRow.modelData.label || fieldRow.fKey
+                                                typeRole: "title"
+                                                typeSize: "small"
+                                                color: MeoTheme.contentOnSurface
+                                            }
+                                            MeoText {
+                                                text: fieldRow.modelData.description || ""
+                                                visible: text !== "" && text !== (fieldRow.modelData.label || fieldRow.fKey)
+                                                typeRole: "body"
+                                                typeSize: "small"
+                                                color: MeoTheme.contentOnSurfaceVariant
+                                            }
+                                        }
+
+                                        MeoTextField {
+                                            id: valueField
+                                            width: parent.width
+                                            type: "outlined"
                                             placeholder: String(fieldRow.modelData.placeholder || "")
-                                            onTextChanged: root.setField(fieldRow.fKey, text)
+                                            function syncFromModel() {
+                                                if (!textCol.visible || activeFocus)
+                                                    return
+                                                const next = String(fieldRow.fVal === undefined || fieldRow.fVal === null ? "" : fieldRow.fVal)
+                                                if (text !== next)
+                                                    text = next
+                                            }
+                                            Component.onCompleted: syncFromModel()
+                                            Connections {
+                                                target: root
+                                                function onFieldValuesChanged() { valueField.syncFromModel() }
+                                                function onActiveConfigIdChanged() { valueField.syncFromModel() }
+                                            }
+                                            onTextChanged: {
+                                                if (textCol.visible && activeFocus)
+                                                    root.setField(fieldRow.fKey, text)
+                                            }
                                         }
                                     }
                                 }
