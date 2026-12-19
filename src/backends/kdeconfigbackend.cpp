@@ -182,12 +182,12 @@ Map launchFeedbackRow()
 {
     Map row = choice("launchCursorStyle",
                      QT_TRANSLATE_NOOP("KdeConfigBackend", "App launch pointer feedback"),
-                     QT_TRANSLATE_NOOP("KdeConfigBackend", "Show pointer feedback while an application is starting"),
-                     "klaunchrc", "FeedbackStyle", "BusyCursor", "static",
-                     options({{"static", QT_TRANSLATE_NOOP("KdeConfigBackend", "Spinning pointer (Meo / ChromeOS)")},
-                              {"bouncing", QT_TRANSLATE_NOOP("KdeConfigBackend", "Bouncing icon (KDE)")},
-                              {"blinking", QT_TRANSLATE_NOOP("KdeConfigBackend", "Blinking icon (KDE)")},
-                              {"none", QT_TRANSLATE_NOOP("KdeConfigBackend", "Off")}}),
+                     QT_TRANSLATE_NOOP("KdeConfigBackend", "Use your cursor theme's spinning wait pointer by default, or enable KDE's app-icon cursor overlay"),
+                     "klaunchrc", "FeedbackStyle", "BusyCursor", "none",
+                     options({{"none", QT_TRANSLATE_NOOP("KdeConfigBackend", "Cursor theme spinner only (Meo default)")},
+                              {"static", QT_TRANSLATE_NOOP("KdeConfigBackend", "Static app icon (KDE)")},
+                              {"bouncing", QT_TRANSLATE_NOOP("KdeConfigBackend", "Bouncing app icon (KDE)")},
+                              {"blinking", QT_TRANSLATE_NOOP("KdeConfigBackend", "Blinking app icon (KDE)")}}),
                      "launch-feedback");
     row.insert("launchFeedbackMode", true);
     return row;
@@ -884,7 +884,7 @@ QVariantList KdeConfigBackend::schema(const QString &pageId) const
             } else if (type == QLatin1String("number")) {
                 row.insert("value", group.readEntry(key, row.value("default").toInt()));
             } else if (row.value("launchFeedbackMode").toBool()) {
-                const bool busyCursor = config->group(QStringLiteral("FeedbackStyle")).readEntry("BusyCursor", true);
+                const bool busyCursor = config->group(QStringLiteral("FeedbackStyle")).readEntry("BusyCursor", false);
                 const KConfigGroup busy = config->group(QStringLiteral("BusyCursorSettings"));
                 const bool bouncing = busy.readEntry("Bouncing", false);
                 const bool blinking = busy.readEntry("Blinking", false);
