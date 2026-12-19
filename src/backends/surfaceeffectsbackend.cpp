@@ -4,6 +4,8 @@
 #include <KSharedConfig>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QProcess>
+#include <QStandardPaths>
 
 namespace
 {
@@ -12,6 +14,7 @@ constexpr auto groupName = "Appearance";
 constexpr auto contextMenuGroupName = "ContextMenu";
 constexpr auto transparencyKey = "SurfaceTransparency";
 constexpr auto blurKey = "SurfaceBlur";
+constexpr auto cursorModeKey = "CursorMode";
 constexpr auto compactBarKey = "CompactActionBar";
 constexpr auto isolatePropertiesKey = "IsolateProperties";
 constexpr auto quickActionsKey = "QuickActions";
@@ -61,6 +64,11 @@ void SurfaceEffectsBackend::refresh()
     const KConfigGroup group(config, QString::fromLatin1(groupName));
     const bool transparency = group.readEntry(transparencyKey, false);
     const bool blur = group.readEntry(blurKey, false);
+    QString cursorMode = group.readEntry(cursorModeKey, QStringLiteral("follow-theme")).trimmed().toLower();
+    if (cursorMode != QLatin1String("follow-theme") && cursorMode != QLatin1String("dynamic")
+        && cursorMode != QLatin1String("custom")) {
+        cursorMode = QStringLiteral("follow-theme");
+    }
     const KConfigGroup cmGroup(config, QString::fromLatin1(contextMenuGroupName));
     const bool compactBar = cmGroup.readEntry(compactBarKey, true);
     const bool isolateProps = cmGroup.readEntry(isolatePropertiesKey, true);
@@ -69,11 +77,12 @@ void SurfaceEffectsBackend::refresh()
         QStringLiteral("rename"), QStringLiteral("trash")
     };
     const QStringList quickActions = cmGroup.readEntry(quickActionsKey, defaultActions);
-    if (transparency != m_transparency || blur != m_blur
+    if (transparency != m_transparency || blur != m_blur || cursorMode != m_cursorMode
         || compactBar != m_compactContextMenu || isolateProps != m_isolateProperties
         || quickActions != m_contextMenuQuickActions) {
         m_transparency = transparency;
         m_blur = blur;
+        m_cursorMode = cursorMode;
         m_compactContextMenu = compactBar;
         m_isolateProperties = isolateProps;
         m_contextMenuQuickActions = quickActions;
@@ -93,6 +102,30 @@ void SurfaceEffectsBackend::setTransparency(bool enabled)
 {
     // Without transparency blur has nothing to act on; keep the file honest.
     write(enabled, enabled ? m_blur : false);
+}
+
+void SurfaceEffectsBackend::setCursorMode(const QString &mode)
+{
+    const QString clean = mode.trimmed().toLower();
+    if (clean != QLatin1String("follow-theme") && clean != QLatin1String("dynamic")
+        && clean != QLatin1String("custom")) {
+        return;
+    }
+    clearError();
+    auto group = KSharedConfig::openConfig(QString::fromLatin1(configFile))->group(QString::fromLatin1(groupName));
+    group.writeEntry(cursorModeKey, clean, KConfig::Notify);
+    if (!group.sync()) {
+        setError(tr("The cursor style preference could not be saved."));
+        refresh();
+        return;
+    }
+    refresh();
+    if (clean != QLatin1String("custom")) {
+        const QString helper = QStandardPaths::findExecutable(QStringLiteral("meo-cursor-accent"));
+        if (!helper.isEmpty()) {
+            QProcess::startDetached(helper, {QStringLiteral("--mode"), clean});
+        }
+    }
 }
 
 bool SurfaceEffectsBackend::write(bool transparency, bool blur)

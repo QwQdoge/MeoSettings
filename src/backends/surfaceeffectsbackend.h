@@ -16,6 +16,7 @@ class SurfaceEffectsBackend final : public BackendBase
     Q_OBJECT
     Q_PROPERTY(bool transparency READ transparency NOTIFY changed)
     Q_PROPERTY(bool blur READ blur NOTIFY changed)
+    Q_PROPERTY(QString cursorMode READ cursorMode NOTIFY changed)
     Q_PROPERTY(bool compactContextMenu READ compactContextMenu NOTIFY changed)
     Q_PROPERTY(bool isolateProperties READ isolateProperties NOTIFY changed)
     Q_PROPERTY(QStringList contextMenuQuickActions READ contextMenuQuickActions NOTIFY changed)
@@ -25,6 +26,7 @@ public:
 
     bool transparency() const { return m_transparency; }
     bool blur() const { return m_blur; }
+    QString cursorMode() const { return m_cursorMode; }
     bool compactContextMenu() const { return m_compactContextMenu; }
     bool isolateProperties() const { return m_isolateProperties; }
     QStringList contextMenuQuickActions() const { return m_contextMenuQuickActions; }
@@ -32,6 +34,7 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void setBlur(bool enabled);
     Q_INVOKABLE void setTransparency(bool enabled);
+    Q_INVOKABLE void setCursorMode(const QString &mode);
     Q_INVOKABLE void setCompactContextMenu(bool enabled);
     Q_INVOKABLE void setIsolateProperties(bool enabled);
     Q_INVOKABLE void toggleContextMenuQuickAction(const QString &actionId, bool enabled);
@@ -45,6 +48,7 @@ private:
 
     bool m_transparency = false;
     bool m_blur = false;
+    QString m_cursorMode = QStringLiteral("follow-theme");
     bool m_compactContextMenu = true;
     bool m_isolateProperties = true;
     QStringList m_contextMenuQuickActions = {

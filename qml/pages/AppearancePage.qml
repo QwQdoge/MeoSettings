@@ -13,6 +13,24 @@ Item {
     // Search results for the merged style pages open this page scrolled to
     // the matching section.
     property string focusSection: ""
+    property bool showFineTuning: focusSection !== ""
+    function cursorModeTitle(mode) {
+        switch (mode) {
+        case "dynamic": return qsTr("Dynamic accent (Fluent)")
+        case "custom": return qsTr("Custom pointer")
+        default: return qsTr("Follow light / dark (Fluent)")
+        }
+    }
+    function cursorModeDescription(mode) {
+        switch (mode) {
+        case "dynamic":
+            return qsTr("Fluent pointer follows light/dark mode and tints its spinning ring with your active accent color")
+        case "custom":
+            return qsTr("Keep the cursor theme you choose manually in Cursors & launch feedback")
+        default:
+            return qsTr("Dark Fluent pointer in light mode, light Fluent pointer in dark mode, with a clean spinning ring")
+        }
+    }
     readonly property var styleSections: [
         { "id": "shell-surfaces", "title": qsTr("Shape and transparency"), "subtitle": qsTr("Corner roundness, translucency and blur of panels, popups and Meo apps") },
         { "id": "window-appearance", "title": qsTr("Windows & animations"), "subtitle": qsTr("Window corners, title bar, shadows, transparency, and Meo / KDE / installed open and minimize animations") },
@@ -176,39 +194,45 @@ Item {
 
     readonly property var meoConfigurationRows: [
         {
-            "id": "dynamic-color-source",
-            "title": qsTr("Dynamic color source"),
-            "subtitle": DynamicColorBackend.busy
-                        ? qsTr("Applying your color scheme…")
-                        : root.dynamicSourceDescription(DynamicColorBackend.sourceMode),
-            "icon": DynamicColorBackend.sourceMode === "wallpaper" ? "wallpaper"
-                    : (DynamicColorBackend.sourceMode === "manual" ? "colorize" : "palette"),
-            "tone": "tertiary",
-            "enabled": DynamicColorBackend.available && !DynamicColorBackend.busy,
-            "trailingKind": "choice",
-            "trailingText": root.dynamicSourceTitle(DynamicColorBackend.sourceMode)
+            "id": "cursor-style",
+            "title": qsTr("Pointer style"),
+            "subtitle": root.cursorModeDescription(SurfaceEffectsBackend.cursorMode),
+            "icon": "mouse",
+            "tone": "primary",
+            "enabled": SurfaceEffectsBackend.available,
+            "trailingKind": "dropdown",
+            "options": [
+                { "value": "follow-theme", "label": qsTr("Follow light / dark (Fluent)") },
+                { "value": "dynamic", "label": qsTr("Dynamic accent (Fluent)") },
+                { "value": "custom", "label": qsTr("Custom pointer") }
+            ],
+            "currentIndex": SurfaceEffectsBackend.cursorMode === "dynamic" ? 1
+                          : (SurfaceEffectsBackend.cursorMode === "custom" ? 2 : 0)
         },
         {
-            "id": "apply-dynamic-color",
-            "title": qsTr("Reapply colors"),
-            "subtitle": DynamicColorBackend.busy
-                        ? qsTr("Applying the selected colors…")
-                        : (DynamicColorBackend.available
-                           ? qsTr("Apply a fresh color scheme from %1")
-                                 .arg(root.dynamicSourceTitle(DynamicColorBackend.sourceMode))
-                           : qsTr("Install the Meo color service to apply a desktop color scheme")),
-            "icon": "auto_awesome",
-            "tone": "tertiary",
-            "enabled": DynamicColorBackend.available && !DynamicColorBackend.busy,
-            "trailingKind": "action",
-            "actionText": DynamicColorBackend.busy ? qsTr("Applying…") : qsTr("Apply")
+            "id": "application-icons",
+            "title": qsTr("Application icons"),
+            "subtitle": ApplicationIconBackend.busy
+                        ? qsTr("Updating application icons…")
+                        : (ApplicationIconBackend.available
+                           ? qsTr("%1 · %2")
+                                 .arg(root.applicationIconShapeTitle(ApplicationIconBackend.shape))
+                                 .arg(ApplicationIconBackend.style === "monet" || ApplicationIconBackend.style === "pure"
+                                      ? qsTr("Meo Color")
+                                      : (ApplicationIconBackend.style === "mono" ? qsTr("Monochrome") : qsTr("Original")))
+                           : qsTr("Install Meo Icon Studio to customize app icons")),
+            "icon": "apps",
+            "tone": "primary",
+            "enabled": ApplicationIconBackend.available && !ApplicationIconBackend.busy,
+            "trailingKind": "choice",
+            "trailingText": ApplicationIconBackend.busy ? qsTr("Updating…") : qsTr("Customize")
         },
         {
             "id": "surface-blur",
             "title": qsTr("Frosted blur"),
             "subtitle": SurfaceEffectsBackend.error !== ""
                         ? SurfaceEffectsBackend.error
-                        : qsTr("Blur what is behind Meo popups and the Shelf. Off by default; it also turns on surface transparency."),
+                        : qsTr("Soft blur behind Meo popups and the bottom Shelf"),
             "icon": "blur_on",
             "tone": "tertiary",
             "enabled": SurfaceEffectsBackend.available,
@@ -216,35 +240,33 @@ Item {
             "checked": SurfaceEffectsBackend.blur
         },
         {
-            "id": "application-icons",
-            "title": qsTr("Application icon style"),
-            "subtitle": ApplicationIconBackend.busy
-                        ? qsTr("Updating application icons without changing system status icons…")
-                        : (ApplicationIconBackend.available
-                           ? qsTr("%1 · %2 · colors match the active light or dark mode")
-                                 .arg(root.applicationIconShapeTitle(ApplicationIconBackend.shape))
-                                 .arg(ApplicationIconBackend.style === "monet" || ApplicationIconBackend.style === "pure"
-                                      ? qsTr("Meo Color")
-                                      : (ApplicationIconBackend.style === "mono" ? qsTr("Monochrome") : qsTr("Original")))
-                           : qsTr("Install Meo Icon Studio to customize icons for your apps")),
-            "icon": "apps",
-            "tone": "primary",
-            "enabled": ApplicationIconBackend.available && !ApplicationIconBackend.busy,
-            "trailingKind": "choice",
-            "trailingText": ApplicationIconBackend.busy ? qsTr("Updating…") : qsTr("Customize")
+            "id": "wallpaper",
+            "title": qsTr("Wallpaper"),
+            "subtitle": qsTr("Choose desktop background image and layout"),
+            "icon": "wallpaper",
+            "tone": "secondary",
+            "route": "wallpaper",
+            "enabled": true,
+            "trailingKind": "chevron"
+        },
+        {
+            "id": "desktop-effects",
+            "title": qsTr("Animations & window effects"),
+            "subtitle": root.motionSummary + " · " + qsTr("Meo, KDE, or installed KWin animations"),
+            "icon": "animation",
+            "tone": "secondary",
+            "route": "desktop-effects",
+            "enabled": true,
+            "trailingKind": "chevron"
         }
     ]
 
-    // Meo owns the daily appearance workflow.  Specialized, platform-owned
-    // editors remain available as an explicit compatibility escape hatch.
+    // Secondary appearance destinations kept clean and scannable.
     readonly property var kdeAppearanceRows: [
+        ({"title": qsTr("Cursors & launch feedback"), "subtitle": qsTr("Pick any installed cursor theme, size, or KDE launch icon"), "icon": "mouse", "route": "cursors", "enabled": true, "trailingKind": "chevron"}),
+        ({"title": qsTr("Fonts"), "subtitle": root.typeSummary, "icon": "format_size", "route": "fonts", "enabled": true, "trailingKind": "chevron"}),
         root.moduleRow("kcm_lookandfeel", qsTr("Global theme"), qsTr("Apply a complete platform look-and-feel package"), "palette"),
-        root.moduleRow("kcm_colors", qsTr("Color scheme & contrast"), qsTr("Inspect installed platform color schemes and compatibility colors"), "contrast"),
-        ({"title": qsTr("Wallpaper"), "subtitle": qsTr("Choose a desktop image and layout"), "icon": "wallpaper", "route": "wallpaper", "enabled": true, "trailingKind": "chevron"}),
-        ({"title": qsTr("Plasma style"), "subtitle": qsTr("Panels, widgets, popups and notifications are drawn by Meo Shell and follow the Meo color scheme"), "icon": "dashboard", "tone": "tertiary", "enabled": false, "trailingKind": "none"}),
-        ({"title": qsTr("Cursors & launch feedback"), "subtitle": qsTr("Installed pointer themes, sizes, and app-launch spinning cursor"), "icon": "mouse", "route": "cursors", "enabled": true, "trailingKind": "chevron"}),
-        ({"title": qsTr("Fonts"), "subtitle": qsTr("Interface, fixed width, menus and window titles"), "icon": "format_size", "route": "fonts", "enabled": true, "trailingKind": "chevron"}),
-        ({"title": qsTr("Effects and animation"), "subtitle": qsTr("Animation speed, blur, wobbly windows and other desktop effects"), "icon": "blur_on", "route": "desktop-effects", "enabled": true, "trailingKind": "chevron"})
+        root.moduleRow("kcm_colors", qsTr("Color scheme & contrast"), qsTr("Inspect installed platform color schemes"), "contrast")
     ]
 
     MeoPageLayout {
@@ -259,17 +281,7 @@ Item {
 
         MeoBanner { width: parent.width; visible: AppearanceBackend.error !== ""; title: qsTr("Appearance needs attention"); text: AppearanceBackend.error; tone: "error" }
         MeoText { width: parent.width; visible: AppearanceBackend.status !== ""; text: AppearanceBackend.status; wrapMode: Text.WordWrap }
-        MeoButton {
-            text: AppearanceBackend.busy ? qsTr("Applying appearance…") : qsTr("Apply Meo desktop preset")
-            enabled: AppearanceBackend.available && !AppearanceBackend.busy
-            onClicked: AppearanceBackend.applyPreset()
-        }
-        MeoButton {
-            text: qsTr("Restore previous appearance"); type: "tonal"
-            visible: AppearanceBackend.recoveryAvailable; enabled: !AppearanceBackend.busy
-            onClicked: appearanceRestore.open()
-        }
-        MeoText { width: parent.width; text: qsTr("Color"); typeRole: "title"; typeSize: "small"; emphasized: true; color: MeoTheme.contentOnSurface }
+        MeoText { width: parent.width; text: qsTr("Theme & color"); typeRole: "title"; typeSize: "small"; emphasized: true; color: MeoTheme.contentOnSurface }
 
         MeoCard {
             width: parent.width
@@ -438,15 +450,11 @@ Item {
 
         MeoSettingsGroup {
             width: parent.width
-            title: qsTr("Meo appearance")
-            subtitle: qsTr("Choose where Meo gets its colors. The change is confirmed before it is applied across Meo.")
+            title: qsTr("Personalization")
+            subtitle: qsTr("Pointer style, app icons, blur, wallpaper, and window motion.")
             model: root.meoConfigurationRows
             onRowActivated: (index, row) => {
-                if (row.id === "dynamic-color-source")
-                    root.chooseDynamicColorSource()
-                else if (row.id === "apply-dynamic-color")
-                    root.applyDynamicColor()
-                else if (row.id === "application-icons")
+                if (row.id === "application-icons")
                     root.configureApplicationIcons()
                 else if (row.enabled && row.route)
                     root.navigateTo(row.route)
@@ -455,14 +463,53 @@ Item {
                 if (row.id === "surface-blur")
                     SurfaceEffectsBackend.setBlur(checked)
             }
-            onRowActionTriggered: (index, row) => {
-                if (row.id === "apply-dynamic-color")
-                    root.applyDynamicColor()
+            onRowDropdownSelected: (index, optionIndex, value, row) => {
+                if (row.id === "cursor-style") {
+                    SurfaceEffectsBackend.setCursorMode(String(row.options[optionIndex].value))
+                    styleToast.show(qsTr("Pointer style updated"))
+                }
+            }
+        }
+
+        MeoSettingsGroup {
+            width: parent.width
+            title: qsTr("More appearance")
+            subtitle: qsTr("Cursors, fonts, and platform theme compatibility.")
+            model: root.kdeAppearanceRows
+            onRowActivated: (index, row) => {
+                if (row.enabled && row.route)
+                    root.navigateTo(row.route)
+            }
+        }
+
+        Row {
+            spacing: MeoTheme.space8
+            MeoButton {
+                text: root.showFineTuning ? qsTr("Hide detailed window & style options") : qsTr("Detailed window & style options")
+                type: "tonal"
+                size: "s"
+                icon.name: root.showFineTuning ? "expand_less" : "tune"
+                onClicked: root.showFineTuning = !root.showFineTuning
+            }
+            MeoButton {
+                text: AppearanceBackend.busy ? qsTr("Applying…") : qsTr("Reset to Meo preset")
+                type: "outlined"
+                size: "s"
+                enabled: AppearanceBackend.available && !AppearanceBackend.busy
+                onClicked: AppearanceBackend.applyPreset()
+            }
+            MeoButton {
+                text: qsTr("Restore previous")
+                type: "text"
+                size: "s"
+                visible: AppearanceBackend.recoveryAvailable
+                enabled: !AppearanceBackend.busy
+                onClicked: appearanceRestore.open()
             }
         }
 
         Repeater {
-            model: root.styleSections
+            model: root.showFineTuning ? root.styleSections : []
             delegate: Column {
                 id: styleBlock
                 required property var modelData
@@ -481,30 +528,6 @@ Item {
             }
         }
         ApplyToast { id: styleToast }
-
-        MeoSettingsGroup {
-            width: parent.width
-            title: qsTr("Current appearance")
-            subtitle: qsTr("These are the colors, text, and motion settings active in this session.")
-            model: root.currentRows
-            onRowActivated: (index, row) => {
-                if (row.id === "dynamic-color")
-                    dynamicColorDetails.open()
-                else if (row.enabled && row.route)
-                    root.navigateTo(row.route)
-            }
-        }
-
-        MeoSettingsGroup {
-            width: parent.width
-            title: qsTr("Advanced compatibility")
-            subtitle: qsTr("Open a specialized system setting when it is not available here. Meo reflects the result in its color theme.")
-            model: root.kdeAppearanceRows
-            onRowActivated: (index, row) => {
-                if (row.enabled && row.route)
-                    root.navigateTo(row.route)
-            }
-        }
 
         Column {
             width: parent.width

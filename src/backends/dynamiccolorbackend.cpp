@@ -62,6 +62,10 @@ DynamicColorBackend::DynamicColorBackend(QObject *parent)
                     // its scheme work succeeds. Reload that truthful state
                     // instead of assuming the requested source was applied.
                     refresh();
+                    const QString cursorHelper = QStandardPaths::findExecutable(QStringLiteral("meo-cursor-accent"));
+                    if (!cursorHelper.isEmpty()) {
+                        QProcess::startDetached(cursorHelper, {});
+                    }
                 }
                 setBusy(false);
                 Q_EMIT changed();
