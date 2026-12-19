@@ -233,8 +233,6 @@ ApplicationWindow {
                 sidebarCategoryRow("apps"),
                 sidebarCategoryRow("accounts"),
                 sidebarCategoryRow("system"),
-                sidebarEntryRow("system-center", qsTr("System config & services"),
-                                qsTr("Pacman, GRUB, AUR, GameMode, and systemd services")),
                 sidebarEntryRow("language", qsTr("Language & region"),
                                 qsTr("UI language, locale, formats, and regional settings"))
             ]

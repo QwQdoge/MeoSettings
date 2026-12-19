@@ -418,6 +418,18 @@ Item {
         onContentYChanged: root.maybeExtendWindow()
         onHeightChanged: root.maybeExtendWindow()
 
+        MeoSettingsGroup {
+            width: parent.width
+            model: [{
+                "title": qsTr("System & package manager configs"),
+                "subtitle": qsTr("Need to edit Pacman, GRUB, AUR helpers, GameMode, or systemd services? Open System Config & Services."),
+                "icon": "tune",
+                "tone": "primary",
+                "trailingKind": "navigation"
+            }]
+            onRowActivated: root.navigateTo("system-center")
+        }
+
         // List first: search, sort and the app-wide settings sit in one row
         // above the list; maintenance details live behind the gear button.
         Item {
