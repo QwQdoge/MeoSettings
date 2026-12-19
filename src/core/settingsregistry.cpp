@@ -416,7 +416,7 @@ SettingsRegistry::SettingsRegistry(QObject *parent)
                 {QStringLiteral("recovery"), QStringLiteral("snapshot"), QStringLiteral("rollback"), QStringLiteral("previous boot"),
                  QStringLiteral("kernel"), QStringLiteral("repair")},
                 true, QStringLiteral("inspector"), QStringLiteral("read-only"), QStringLiteral("tertiary")),
-        setting(QStringLiteral("system-center"), tr("Services & logs"), tr("Understand systemd services, timers, and recent failures"),
+        setting(QStringLiteral("system-center"), tr("System config & services"), tr("Edit Pacman, GRUB, AUR helpers, OmniStore sources, and systemd services"),
                 QStringLiteral("settings_applications"), QStringLiteral("system-center"), QStringLiteral("system"), tr("System"),
                 {QStringLiteral("systemd"), QStringLiteral("systemctl"), QStringLiteral("journalctl"), QStringLiteral("service"),
                  QStringLiteral("timer"), QStringLiteral("log"), QStringLiteral("startup")},

@@ -5,25 +5,47 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-// A safe client contract for configuration providers.  It never writes a
-// system file itself: privileged mutations are delegated to SystemTransaction1.
+// Unified configuration & systemd service manager for Meo Settings.
+// User-scoped configs (paru, yay, OmniStore) are written atomically with backup.
+// System-scoped configs (/etc/pacman.conf, /etc/default/grub, modprobe) and
+// system systemd units validate input first and delegate privileged writes via
+// pkexec (or SystemTransaction1) with automatic backup and rollback support.
 class ConfigBackend final : public BackendBase
 {
     Q_OBJECT
     Q_PROPERTY(QVariantList configurations READ configurations NOTIFY changed)
+    Q_PROPERTY(QVariantList systemdUnits READ systemdUnits NOTIFY changed)
+    Q_PROPERTY(QString systemdScope READ systemdScope NOTIFY changed)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY changed)
+    Q_PROPERTY(int revision READ revision NOTIFY changed)
 
 public:
     explicit ConfigBackend(QObject *parent = nullptr);
 
     QVariantList configurations() const;
+    QVariantList systemdUnits() const { return m_systemdUnits; }
+    QString systemdScope() const { return m_systemdScope; }
+    QString statusMessage() const { return m_statusMessage; }
+    int revision() const { return m_revision; }
+
     Q_INVOKABLE QVariantMap read(const QString &id) const;
+    Q_INVOKABLE QVariantMap readFields(const QString &id) const;
+    Q_INVOKABLE QString composeFromFields(const QString &id, const QVariantMap &fields) const;
     Q_INVOKABLE QVariantMap validate(const QString &id, const QString &content) const;
     Q_INVOKABLE QVariantMap preview(const QString &id, const QString &content) const;
     Q_INVOKABLE void apply(const QString &id, const QString &content);
+    Q_INVOKABLE bool applyDirect(const QString &id, const QString &content);
+    Q_INVOKABLE bool hasBackup(const QString &id) const;
+    Q_INVOKABLE bool restoreBackup(const QString &id);
     Q_INVOKABLE void rollback(const QString &id);
     Q_INVOKABLE void resetToDefault(const QString &id);
     Q_INVOKABLE QVariantMap getOrigin(const QString &id) const;
     Q_INVOKABLE QVariantMap getDocumentation(const QString &id) const;
+
+    // Unified systemd unit & journalctl management
+    Q_INVOKABLE void refreshSystemdUnits(const QString &scope = QStringLiteral("system"));
+    Q_INVOKABLE QString readUnitLogs(const QString &unit, const QString &scope = QStringLiteral("system")) const;
+    Q_INVOKABLE bool controlUnit(const QString &unit, const QString &action, const QString &scope = QStringLiteral("system"));
 
 Q_SIGNALS:
     void changed();
@@ -31,5 +53,13 @@ Q_SIGNALS:
 
 private:
     QVariantMap configuration(const QString &id) const;
+    QString backupPathFor(const QString &id) const;
+    bool writeFilePrivileged(const QString &path, const QString &content, bool rebuildGrub);
+    static QString unitSafetyTier(const QString &unitName);
+
     QVariantList m_configurations;
+    QVariantList m_systemdUnits;
+    QString m_systemdScope = QStringLiteral("system");
+    QString m_statusMessage;
+    int m_revision = 0;
 };

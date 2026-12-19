@@ -6575,6 +6575,138 @@ Total prompt: %7 characters</source>
             <source>Troubleshoot system services</source>
             <translation>排查系统服务</translation>
         </message>
+        <message>
+            <source>System Config &amp; Services</source>
+            <translation>系统配置与服务</translation>
+        </message>
+        <message>
+            <source>Manage Pacman, GRUB, AUR helpers, OmniStore sources, NVIDIA options, and systemd services with backup and rollback.</source>
+            <translation>统一管理 Pacman、GRUB、AUR 助手、OmniStore 软件源、NVIDIA 参数与 systemd 服务，支持自动备份和一键回滚。</translation>
+        </message>
+        <message>
+            <source>System configs</source>
+            <translation>系统配置</translation>
+        </message>
+        <message>
+            <source>Systemd services</source>
+            <translation>Systemd 服务</translation>
+        </message>
+        <message>
+            <source>Pacman options</source>
+            <translation>Pacman 选项</translation>
+        </message>
+        <message>
+            <source>Enable [multilib] repository</source>
+            <translation>启用 [multilib] 32位软件源</translation>
+        </message>
+        <message>
+            <source>Required for Steam and 32-bit gaming libraries</source>
+            <translation>运行 Steam 与 32 位游戏兼容库所需</translation>
+        </message>
+        <message>
+            <source>Color output</source>
+            <translation>终端彩色输出</translation>
+        </message>
+        <message>
+            <source>Parallel downloads</source>
+            <translation>并行下载数</translation>
+        </message>
+        <message>
+            <source>GRUB boot timeout</source>
+            <translation>GRUB 启动等待时间</translation>
+        </message>
+        <message>
+            <source>Menu timeout</source>
+            <translation>菜单超时</translation>
+        </message>
+        <message>
+            <source>Default boot entry (GRUB_DEFAULT)</source>
+            <translation>默认启动项 (GRUB_DEFAULT)</translation>
+        </message>
+        <message>
+            <source>Kernel parameters (GRUB_CMDLINE_LINUX_DEFAULT)</source>
+            <translation>内核启动参数 (GRUB_CMDLINE_LINUX_DEFAULT)</translation>
+        </message>
+        <message>
+            <source>Paru AUR helper options</source>
+            <translation>Paru (AUR 助手) 选项</translation>
+        </message>
+        <message>
+            <source>Yay AUR helper options</source>
+            <translation>Yay (AUR 助手) 选项</translation>
+        </message>
+        <message>
+            <source>OmniStore package sources</source>
+            <translation>OmniStore 软件源</translation>
+        </message>
+        <message>
+            <source>NVIDIA kernel module options</source>
+            <translation>NVIDIA 内核模块选项</translation>
+        </message>
+        <message>
+            <source>Save &amp; apply (admin)</source>
+            <translation>保存并应用（需管理员权限）</translation>
+        </message>
+        <message>
+            <source>Save configuration</source>
+            <translation>保存配置</translation>
+        </message>
+        <message>
+            <source>View / edit raw file</source>
+            <translation>查看 / 编辑原始配置文件</translation>
+        </message>
+        <message>
+            <source>Hide raw file</source>
+            <translation>隐藏原始配置文件</translation>
+        </message>
+        <message>
+            <source>Rollback backup</source>
+            <translation>回滚到上次备份</translation>
+        </message>
+        <message>
+            <source>System services</source>
+            <translation>系统服务</translation>
+        </message>
+        <message>
+            <source>User services</source>
+            <translation>用户服务</translation>
+        </message>
+        <message>
+            <source>Filter services</source>
+            <translation>搜索筛选服务</translation>
+        </message>
+        <message>
+            <source>Running</source>
+            <translation>运行中</translation>
+        </message>
+        <message>
+            <source>Stopped</source>
+            <translation>已停止</translation>
+        </message>
+        <message>
+            <source>Start</source>
+            <translation>启动</translation>
+        </message>
+        <message>
+            <source>Stop</source>
+            <translation>停止</translation>
+        </message>
+        <message>
+            <source>Restart</source>
+            <translation>重启</translation>
+        </message>
+        <message>
+            <source>Enable autostart</source>
+            <translation>开启自启</translation>
+        </message>
+        <message>
+            <source>Disable autostart</source>
+            <translation>关闭自启</translation>
+        </message>
+        <message>
+            <source>Recent journal logs</source>
+            <translation>最近系统日志</translation>
+        </message>
     </context>
     <context>
         <name>UpdatesPage</name>
