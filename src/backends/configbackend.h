@@ -35,6 +35,7 @@ public:
     int revision() const { return m_revision; }
 
     Q_INVOKABLE void reloadSchemas();
+    Q_INVOKABLE bool hasAppConfig(const QString &appId, const QString &appName = QString()) const;
     Q_INVOKABLE QVariantMap openAppConfig(const QString &appId,
                                           const QString &appName = QString(),
                                           const QStringList &hintPaths = {});

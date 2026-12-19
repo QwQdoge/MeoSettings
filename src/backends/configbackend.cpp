@@ -690,6 +690,37 @@ QVariantList ConfigBackend::synthesizeSections(const QVariantMap &cfg) const
     return sections;
 }
 
+bool ConfigBackend::hasAppConfig(const QString &appId, const QString &appName) const
+{
+    const QStringList tokens = normalizedAppTokens(appId, appName);
+    if (tokens.isEmpty())
+        return false;
+    for (const QVariant &v : m_configurations) {
+        const QVariantMap cfg = v.toMap();
+        const QString id = cfg.value(QStringLiteral("id")).toString().toLower();
+        const QString cfgAppId = cfg.value(QStringLiteral("appId")).toString().toLower();
+        const QString title = cfg.value(QStringLiteral("title")).toString().toLower();
+        const QString path = cfg.value(QStringLiteral("path")).toString().toLower();
+        for (const QString &tok : tokens) {
+            if (id == tok || id.startsWith(tok + QLatin1Char('.')) || cfgAppId == tok
+                || title == tok || title.startsWith(tok + QStringLiteral(" "))
+                || id == QStringLiteral("discovered:") + tok
+                || id.startsWith(QStringLiteral("discovered:") + tok + QLatin1Char('_'))) {
+                return true;
+            }
+            if (tok.size() >= 3
+                && (path.contains(QLatin1Char('/') + tok + QLatin1Char('/'))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral("rc"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".conf"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".ini"))
+                    || path.endsWith(QLatin1Char('/') + tok + QStringLiteral(".json")))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 QVariantMap ConfigBackend::openAppConfig(const QString &appId,
                                          const QString &appName,
                                          const QStringList &hintPaths)

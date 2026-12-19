@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import MeoUI
+import "../components"
 
 Item {
     id: root
@@ -22,6 +23,8 @@ Item {
     readonly property var selectedSettings: selectedApp.settings || ({})
     // "name", "size" or "source"
     property string sortMode: "name"
+    property bool configurableOnly: false
+    property bool inlineConfigExpanded: false
     readonly property real totalCacheBytes: {
         let total = 0
         const apps = OmniStoreAppsBackend.applications || []
@@ -137,6 +140,20 @@ Item {
         let more = false
         for (let index = 0; index < apps.length; ++index) {
             const app = apps[index]
+            if (root.configurableOnly) {
+                let hasCfg = ConfigBackend.hasAppConfig(String(app.id || ""), String(app.name || ""))
+                if (!hasCfg) {
+                    const storage = app.storage || []
+                    for (let s = 0; s < storage.length; ++s) {
+                        if (storage[s].id === "config" && storage[s].paths && storage[s].paths.length > 0) {
+                            hasCfg = true
+                            break
+                        }
+                    }
+                }
+                if (!hasCfg)
+                    continue
+            }
             const haystack = (String(app.name || "") + " "
                               + String(app.id || "") + " "
                               + String(app.sourceName || "")).toLowerCase()
@@ -259,27 +276,21 @@ Item {
         return rows
     }
 
-    function openAppConfigEditor(app) {
-        if (!app)
-            return
+    function configPathsForApp(app) {
         const paths = []
-        const storage = app.storage || []
+        const storage = (app && app.storage) ? app.storage : []
         for (let i = 0; i < storage.length; ++i) {
             if (storage[i].id === "config" && storage[i].paths) {
                 for (let j = 0; j < storage[i].paths.length; ++j)
                     paths.push(String(storage[i].paths[j]))
             }
         }
-        const targetId = String(app.id || app.name || "")
-        const targetName = String(app.name || app.id || "")
-        if (paths.length > 0)
-            ConfigBackend.openAppConfig(targetId, targetName, paths)
-        appDetails.close()
-        root.navigateTo("system-center#app:" + targetId)
+        return paths
     }
 
     function openApp(app) {
         selectedApp = app
+        inlineConfigExpanded = (requestedSection === "config")
         appDetails.open()
     }
 
@@ -466,6 +477,15 @@ Item {
                     onClicked: root.sortMode = modelData.id
                 }
             }
+            MeoChip {
+                type: "filter"
+                label: qsTr("Configurable")
+                selected: root.configurableOnly
+                onClicked: {
+                    root.configurableOnly = !root.configurableOnly
+                    root.visibleLimit = root.pageStep
+                }
+            }
         }
 
         MeoProgressBar {
@@ -558,9 +578,30 @@ Item {
                 MeoSettingsGroup {
                     width: parent.width
                     title: qsTr("Configuration (.config)")
-                    subtitle: qsTr("Click to open in the graphical configuration editor, or inspect detected paths.")
+                    subtitle: qsTr("Click to edit this application's configuration files directly here.")
                     model: root.configurationPathRows
-                    onRowActivated: root.openAppConfigEditor(root.selectedApp)
+                    onRowActivated: {
+                        root.inlineConfigExpanded = !root.inlineConfigExpanded
+                        if (root.inlineConfigExpanded) {
+                            inlineConfigEditor.loadForApp(String(root.selectedApp.id || ""),
+                                                          String(root.selectedApp.name || ""),
+                                                          root.configPathsForApp(root.selectedApp))
+                        }
+                    }
+                }
+
+                ConfigEditorPanel {
+                    id: inlineConfigEditor
+                    width: parent.width
+                    visible: root.inlineConfigExpanded
+                    showHeader: true
+                    Component.onCompleted: {
+                        if (root.inlineConfigExpanded && root.selectedApp && root.selectedApp.id) {
+                            loadForApp(String(root.selectedApp.id || ""),
+                                       String(root.selectedApp.name || ""),
+                                       root.configPathsForApp(root.selectedApp))
+                        }
+                    }
                 }
 
                 MeoSettingsGroup {
@@ -596,10 +637,17 @@ Item {
                     width: parent.width
                     spacing: 8 * MeoTheme.globalScale
                     MeoButton {
-                        text: qsTr("Edit configuration")
+                        text: root.inlineConfigExpanded ? qsTr("Hide config editor") : qsTr("Edit configuration")
                         icon.name: "tune"
                         type: "filled"
-                        onClicked: root.openAppConfigEditor(root.selectedApp)
+                        onClicked: {
+                            root.inlineConfigExpanded = !root.inlineConfigExpanded
+                            if (root.inlineConfigExpanded) {
+                                inlineConfigEditor.loadForApp(String(root.selectedApp.id || ""),
+                                                              String(root.selectedApp.name || ""),
+                                                              root.configPathsForApp(root.selectedApp))
+                            }
+                        }
                     }
                     MeoButton {
                         text: qsTr("Clear cache")
