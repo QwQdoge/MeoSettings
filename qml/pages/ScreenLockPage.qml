@@ -89,5 +89,79 @@ Item {
         }
         MeoButton { text: qsTr("Lock-screen appearance"); type: "tonal"; onClicked: root.navigateTo("session-entry") }
         MeoButton { text: qsTr("Advanced screen lock settings"); type: "text"; enabled: KcmBridge.isAvailable("kcm_screenlocker"); onClicked: root.navigateTo("kcm:kcm_screenlocker") }
+
+        MeoSectionHeader {
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable
+            title: qsTr("Password attempt limit (faillock)")
+        }
+        MeoBanner {
+            width: parent.width
+            visible: LoginAuthBackend.faillockError !== ""
+            title: qsTr("Password limit update failed")
+            text: LoginAuthBackend.faillockError
+            tone: "error"
+        }
+        MeoBanner {
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable && LoginAuthBackend.faillockCurrentFailures > 0
+            title: LoginAuthBackend.faillockDeny > 0 && LoginAuthBackend.faillockCurrentFailures >= LoginAuthBackend.faillockDeny
+                   ? qsTr("Account is currently rate-limited (%1 failed attempts)").arg(LoginAuthBackend.faillockCurrentFailures)
+                   : qsTr("%1 recent failed password attempt(s) recorded").arg(LoginAuthBackend.faillockCurrentFailures)
+            text: qsTr("Resetting clears the active pam_faillock counter for this account.")
+            tone: LoginAuthBackend.faillockDeny > 0 && LoginAuthBackend.faillockCurrentFailures >= LoginAuthBackend.faillockDeny ? "error" : "info"
+        }
+        MeoTextField {
+            id: faillockDenyField
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable
+            label: qsTr("Maximum failed attempts (0 = unlimited, Arch default 3)")
+            text: String(LoginAuthBackend.faillockDeny)
+            enabled: !LoginAuthBackend.faillockBusy
+            validator: IntValidator { bottom: 0; top: 20 }
+        }
+        MeoTextField {
+            id: faillockUnlockMinutesField
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable
+            label: qsTr("Lockout duration (minutes, Arch default 10)")
+            text: String(Math.round(LoginAuthBackend.faillockUnlockTime / 60))
+            enabled: !LoginAuthBackend.faillockBusy
+            validator: IntValidator { bottom: 0; top: 1440 }
+        }
+        MeoTextField {
+            id: faillockIntervalMinutesField
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable
+            label: qsTr("Failure count window (minutes, Arch default 15)")
+            text: String(Math.round(LoginAuthBackend.faillockFailInterval / 60))
+            enabled: !LoginAuthBackend.faillockBusy
+            validator: IntValidator { bottom: 1; top: 1440 }
+        }
+        MeoText {
+            width: parent.width
+            visible: LoginAuthBackend.faillockAvailable
+            text: qsTr("Applies to /etc/security/faillock.conf (PAM) with administrator authorization. Setting 0 disables temporary lockout.")
+            wrapMode: Text.WordWrap
+        }
+        Row {
+            visible: LoginAuthBackend.faillockAvailable
+            spacing: MeoTheme.space8
+            MeoButton {
+                text: LoginAuthBackend.faillockBusy ? qsTr("Applying…") : qsTr("Apply password limit")
+                enabled: !LoginAuthBackend.faillockBusy && faillockDenyField.acceptableInput && faillockUnlockMinutesField.acceptableInput && faillockIntervalMinutesField.acceptableInput
+                onClicked: LoginAuthBackend.applyFaillockPolicy(
+                    Number(faillockDenyField.text),
+                    Number(faillockUnlockMinutesField.text) * 60,
+                    Number(faillockIntervalMinutesField.text) * 60
+                )
+            }
+            MeoButton {
+                text: qsTr("Reset failed attempts")
+                type: "tonal"
+                enabled: !LoginAuthBackend.faillockBusy
+                onClicked: LoginAuthBackend.resetCurrentUserFaillock()
+            }
+        }
     }
 }

@@ -55,6 +55,19 @@ If the standalone lock becomes a supported configurable user session, it needs
 a maintained settings adapter that maps the same user-facing Meo contract to
 that runtime without weakening its PAM/session-lock security boundary.
 
+### Arch `pam_faillock` password attempt limit (`ScreenLockPage.qml`)
+
+Arch Linux enforces temporary account lockout via `pam_faillock`
+(`/etc/security/faillock.conf`, default `deny = 3`, `unlock_time = 600`,
+`fail_interval = 900`). Its user-facing status and configuration live in
+**`qml/pages/ScreenLockPage.qml`** backed by `LoginAuthBackend`:
+
+- Reads current policy from `/etc/security/faillock.conf` and active failed
+  attempt count from `faillock --user $USER`.
+- Writes validated `deny` / `unlock_time` / `fail_interval` values or resets
+  the current user's counter via Polkit (`pkexec`), never silently bypassing
+  administrator authorization.
+
 ### Login screen and advanced layout editor
 
 The privileged Login Manager writer does not exist yet. `LoginAuthBackend`
