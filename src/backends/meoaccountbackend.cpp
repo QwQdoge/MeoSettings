@@ -3,9 +3,16 @@
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
+#include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDBusReply>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QProcess>
+#include <QSaveFile>
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -1619,7 +1626,86 @@ void MeoAccountBackend::applyStatus(const QVariantMap &status, const QVariantMap
     m_cloudId = nextIdentityGranted ? scopedId : QString();
     m_cloudAvatarSource = nextAvatar;
     setAvailable(true);
+    if (m_signedIn && !m_cloudAvatarSource.isEmpty()
+        && m_cloudAvatarSource != m_lastSyncedCloudAvatarUrl) {
+        syncCloudAvatarToSystemFaceIcon(m_cloudAvatarSource);
+    }
     if (stateChanged) {
         Q_EMIT changed();
     }
+}
+
+void MeoAccountBackend::syncCloudAvatarToSystemFaceIcon(const QString &avatarUrl)
+{
+    if (!avatarUrl.startsWith(QLatin1String("https://"))) {
+        return;
+    }
+    const QString curl = QStandardPaths::findExecutable(QStringLiteral("curl"));
+    if (curl.isEmpty()) {
+        return;
+    }
+    m_lastSyncedCloudAvatarUrl = avatarUrl;
+
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [proc](int exitCode, QProcess::ExitStatus exitStatus) {
+        const QByteArray data = proc->readAllStandardOutput();
+        proc->deleteLater();
+        if (exitStatus != QProcess::NormalExit || exitCode != 0 || data.isEmpty()) {
+            return;
+        }
+        QImage image;
+        if (!image.loadFromData(data) || image.isNull()) {
+            return;
+        }
+        if (image.width() > 512 || image.height() > 512) {
+            image = image.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        }
+        const QString facePath = QDir::homePath() + QStringLiteral("/.face.icon");
+        QSaveFile out(facePath);
+        if (!out.open(QIODevice::WriteOnly)) {
+            return;
+        }
+        if (!image.save(&out, "PNG") || !out.commit()) {
+            return;
+        }
+        QFile::setPermissions(
+            facePath,
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner
+                | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+
+        // Notify AccountsService so plasma-login-manager (uid=plasmalogin) and
+        // KDE System Settings immediately pick up the synced avatar.
+        const QString user = qEnvironmentVariable("USER");
+        if (user.isEmpty()) {
+            return;
+        }
+        QDBusInterface accounts(
+            QStringLiteral("org.freedesktop.Accounts"),
+            QStringLiteral("/org/freedesktop/Accounts"),
+            QStringLiteral("org.freedesktop.Accounts"),
+            QDBusConnection::systemBus());
+        if (!accounts.isValid()) {
+            return;
+        }
+        const QDBusReply<QDBusObjectPath> userPath =
+            accounts.call(QStringLiteral("FindUserByName"), user);
+        if (!userPath.isValid() || userPath.value().path().isEmpty()) {
+            return;
+        }
+        QDBusInterface userIface(
+            QStringLiteral("org.freedesktop.Accounts"),
+            userPath.value().path(),
+            QStringLiteral("org.freedesktop.Accounts.User"),
+            QDBusConnection::systemBus());
+        if (userIface.isValid()) {
+            userIface.call(QDBus::NoBlock, QStringLiteral("SetIconFile"), facePath);
+        }
+    });
+    proc->start(curl, {
+        QStringLiteral("-fsSL"),
+        QStringLiteral("--max-filesize"), QStringLiteral("5242880"),
+        QStringLiteral("--max-time"), QStringLiteral("15"),
+        avatarUrl,
+    });
 }

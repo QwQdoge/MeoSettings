@@ -180,6 +180,7 @@ private:
     void updateLauncherAvailability();
     void applyUnavailableState();
     void applyStatus(const QVariantMap &status, const QVariantMap &identity);
+    void syncCloudAvatarToSystemFaceIcon(const QString &avatarUrl);
     void setBusy(bool busy);
     void startSignOutOperation();
     void startClientRevocation(const QString &clientId);
@@ -222,6 +223,7 @@ private:
     QString m_cloudName;
     QString m_cloudId;
     QString m_cloudAvatarSource;
+    QString m_lastSyncedCloudAvatarUrl;
     bool m_aiBusy = false;
     QString m_aiState = QStringLiteral("idle");
     QVariantList m_aiCredentials;
