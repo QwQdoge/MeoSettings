@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import MeoUI
 
@@ -68,6 +69,83 @@ Item {
         metricsOverride: root.rootMetrics
         title: root.isCompact ? "" : qsTr("Lock screen & login")
         subtitle: qsTr("Customize the Caelestia-style Meo lock-screen presentation. Authentication and lock policy remain with KDE.")
+
+        MeoCard {
+            visible: !root.editingLockScreenLayout
+            width: parent.width
+            type: "outlined"
+            ColumnLayout {
+                width: parent.width
+                spacing: MeoTheme.space12
+
+                MeoText {
+                    Layout.fillWidth: true
+                    text: qsTr("Login screen wallpaper & dynamic colors")
+                    typeRole: "title"
+                    typeSize: "small"
+                    emphasized: true
+                    color: MeoTheme.contentOnSurface
+                }
+                MeoText {
+                    Layout.fillWidth: true
+                    text: LoginAuthBackend.loginWallpaper !== ""
+                          ? qsTr("Current login wallpaper: %1").arg(LoginAuthBackend.loginWallpaper)
+                          : qsTr("Using system default login wallpaper. Sync your desktop wallpaper and Meo dynamic colors, or pick a custom login wallpaper.")
+                    typeRole: "body"
+                    typeSize: "small"
+                    color: MeoTheme.contentOnSurfaceVariant
+                    wrapMode: Text.WordWrap
+                }
+                MeoBanner {
+                    Layout.fillWidth: true
+                    visible: LoginAuthBackend.loginAppearanceError !== ""
+                    title: qsTr("Login screen update failed")
+                    text: LoginAuthBackend.loginAppearanceError
+                    icon: "error"
+                    tone: "error"
+                }
+                MeoBanner {
+                    Layout.fillWidth: true
+                    visible: LoginAuthBackend.loginAppearanceStatus !== "" && LoginAuthBackend.loginAppearanceError === ""
+                    title: LoginAuthBackend.loginAppearanceStatus
+                    text: qsTr("Changes apply the next time the login screen is shown.")
+                    icon: "check_circle"
+                    tone: "info"
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: MeoTheme.space8
+
+                    MeoButton {
+                        text: LoginAuthBackend.loginAppearanceBusy ? qsTr("Syncing…") : qsTr("Sync desktop wallpaper & colors")
+                        icon.name: "sync"
+                        type: "filled"
+                        enabled: !LoginAuthBackend.loginAppearanceBusy
+                        onClicked: LoginAuthBackend.syncDesktopToLogin()
+                    }
+                    MeoButton {
+                        text: qsTr("Choose custom login wallpaper")
+                        icon.name: "wallpaper"
+                        type: "tonal"
+                        enabled: !LoginAuthBackend.loginAppearanceBusy
+                        onClicked: loginWallpaperDialog.open()
+                    }
+                    MeoButton {
+                        text: qsTr("Reset to default")
+                        type: "text"
+                        enabled: !LoginAuthBackend.loginAppearanceBusy && LoginAuthBackend.loginWallpaper !== ""
+                        onClicked: LoginAuthBackend.resetLoginWallpaper()
+                    }
+                }
+            }
+        }
+
+        FileDialog {
+            id: loginWallpaperDialog
+            title: qsTr("Choose login screen wallpaper")
+            nameFilters: [qsTr("Images (*.png *.jpg *.jpeg *.webp)")]
+            onAccepted: LoginAuthBackend.setCustomLoginWallpaper(selectedFile)
+        }
 
         MeoCard {
             visible: !root.editingLockScreenLayout

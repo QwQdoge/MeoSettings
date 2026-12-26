@@ -1,16 +1,46 @@
 #include "loginauthbackend.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QUrl>
 
 #include <utility>
 
 namespace {
 constexpr auto kFaillockConfPath = "/etc/security/faillock.conf";
+constexpr auto kPlasmaLoginConfPath = "/etc/plasmalogin.conf";
+
+QString extractWallpaperImage(const QString &iniPath)
+{
+    QFile file(iniPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    QTextStream in(&file);
+    bool inWallpaperGroup = false;
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.startsWith(QLatin1Char('[')) && line.endsWith(QLatin1Char(']'))) {
+            inWallpaperGroup = line.contains(QLatin1String("[Wallpaper][org.kde.image][General]"));
+            continue;
+        }
+        if (inWallpaperGroup && line.startsWith(QLatin1String("Image="))) {
+            QString val = line.mid(6).trimmed();
+            if (val.startsWith(QLatin1String("file://"))) {
+                val = QUrl(val).toLocalFile();
+            }
+            if (!val.isEmpty()) {
+                return val;
+            }
+        }
+    }
+    return {};
+}
 }
 
 LoginAuthBackend::LoginAuthBackend(QObject *parent)
@@ -49,6 +79,21 @@ int LoginAuthBackend::faillockFailInterval() const { return m_faillockFailInterv
 int LoginAuthBackend::faillockCurrentFailures() const { return m_faillockCurrentFailures; }
 bool LoginAuthBackend::faillockBusy() const { return m_faillockBusy; }
 QString LoginAuthBackend::faillockError() const { return m_faillockError; }
+
+QString LoginAuthBackend::loginWallpaper() const { return m_loginWallpaper; }
+QString LoginAuthBackend::desktopWallpaper() const { return m_desktopWallpaper; }
+bool LoginAuthBackend::loginAppearanceBusy() const { return m_loginAppearanceBusy; }
+QString LoginAuthBackend::loginAppearanceError() const { return m_loginAppearanceError; }
+QString LoginAuthBackend::loginAppearanceStatus() const { return m_loginAppearanceStatus; }
+
+void LoginAuthBackend::readLoginWallpaperState()
+{
+    m_loginWallpaper = extractWallpaperImage(QString::fromLatin1(kPlasmaLoginConfPath));
+    const QString desktopRc = QStandardPaths::locate(
+        QStandardPaths::GenericConfigLocation,
+        QStringLiteral("plasma-org.kde.plasma.desktop-appletsrc"));
+    m_desktopWallpaper = desktopRc.isEmpty() ? QString() : extractWallpaperImage(desktopRc);
+}
 
 void LoginAuthBackend::readFaillockState()
 {
@@ -126,6 +171,7 @@ void LoginAuthBackend::refresh()
     }
     m_provider = std::move(next);
     readFaillockState();
+    readLoginWallpaperState();
     Q_EMIT changed();
 }
 
@@ -213,4 +259,120 @@ void LoginAuthBackend::resetCurrentUserFaillock()
         Q_EMIT changed();
     });
     proc->start(pkexec, {faillockBin, QStringLiteral("--user"), user, QStringLiteral("--reset")});
+}
+
+void LoginAuthBackend::syncDesktopToLogin()
+{
+    readLoginWallpaperState();
+    runLoginWallpaperSync(m_desktopWallpaper, false);
+}
+
+void LoginAuthBackend::setCustomLoginWallpaper(const QUrl &imageUrl)
+{
+    const QString localPath = imageUrl.isLocalFile() ? imageUrl.toLocalFile() : imageUrl.toString();
+    if (localPath.isEmpty() || !QFileInfo::exists(localPath)) {
+        m_loginAppearanceError = tr("Selected wallpaper file does not exist.");
+        Q_EMIT changed();
+        return;
+    }
+    runLoginWallpaperSync(localPath, false);
+}
+
+void LoginAuthBackend::resetLoginWallpaper()
+{
+    runLoginWallpaperSync(QString(), true);
+}
+
+void LoginAuthBackend::runLoginWallpaperSync(const QString &wallpaperPath, bool resetToDefault)
+{
+    if (m_loginAppearanceBusy) {
+        return;
+    }
+    const QString pkexec = QStandardPaths::findExecutable(QStringLiteral("pkexec"));
+    if (pkexec.isEmpty()) {
+        m_loginAppearanceError = tr("Polkit (pkexec) is not available to update login screen settings.");
+        Q_EMIT changed();
+        return;
+    }
+
+    const QString kdeglobals = QStandardPaths::locate(
+        QStandardPaths::GenericConfigLocation, QStringLiteral("kdeglobals"));
+
+    m_loginAppearanceBusy = true;
+    m_loginAppearanceError.clear();
+    m_loginAppearanceStatus.clear();
+    Q_EMIT changed();
+
+    const QString script = QStringLiteral(
+        "set -e\n"
+        "WALL_SRC=\"$1\"\n"
+        "KDEGLOBALS_SRC=\"$2\"\n"
+        "RESET_FLAG=\"$3\"\n"
+        "CONF='/etc/plasmalogin.conf'\n"
+        "PL_HOME=\"$(getent passwd plasmalogin | cut -d: -f6 || true)\"\n"
+        "if [ -z \"$PL_HOME\" ]; then PL_HOME='/var/lib/plasmalogin'; fi\n"
+        "install -d -o plasmalogin -g plasmalogin -m 0755 \"$PL_HOME/.config\" \"$PL_HOME/wallpapers\"\n"
+        "if [ -n \"$KDEGLOBALS_SRC\" ] && [ -f \"$KDEGLOBALS_SRC\" ]; then\n"
+        "  install -o plasmalogin -g plasmalogin -m 0644 \"$KDEGLOBALS_SRC\" \"$PL_HOME/.config/kdeglobals\"\n"
+        "fi\n"
+        "python3 - \"$CONF\" \"$WALL_SRC\" \"$PL_HOME/wallpapers\" \"$RESET_FLAG\" <<'PY'\n"
+        "import os, shutil, sys\n"
+        "conf_path, wall_src, wall_dir, reset_flag = sys.argv[1:5]\n"
+        "lines = open(conf_path, 'r', encoding='utf-8').read().splitlines() if os.path.exists(conf_path) else []\n"
+        "out = []\n"
+        "skip_group = False\n"
+        "for line in lines:\n"
+        "    s = line.strip()\n"
+        "    if s.startswith('[') and s.endswith(']'):\n"
+        "        skip_group = (s == '[Greeter][Wallpaper][org.kde.image][General]')\n"
+        "    if not skip_group:\n"
+        "        out.append(line)\n"
+        "if reset_flag != '1' and wall_src and os.path.exists(wall_src):\n"
+        "    base = os.path.basename(wall_src.rstrip('/'))\n"
+        "    dest = os.path.join(wall_dir, base)\n"
+        "    if os.path.isdir(wall_src):\n"
+        "        if os.path.exists(dest):\n"
+        "            shutil.rmtree(dest)\n"
+        "        shutil.copytree(wall_src, dest)\n"
+        "    else:\n"
+        "        shutil.copy2(wall_src, dest)\n"
+        "    out.extend([\n"
+        "        '',\n"
+        "        '[Greeter][Wallpaper][org.kde.image][General]',\n"
+        "        f'Image=file://{dest}',\n"
+        "    ])\n"
+        "with open(conf_path, 'w', encoding='utf-8') as f:\n"
+        "    f.write('\\n'.join(out).strip() + '\\n')\n"
+        "PY\n"
+        "chown -R plasmalogin:plasmalogin \"$PL_HOME/wallpapers\" \"$PL_HOME/.config\"\n"
+        "chmod 0644 \"$CONF\"\n"
+    );
+
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc, resetToDefault](int exitCode, QProcess::ExitStatus exitStatus) {
+        m_loginAppearanceBusy = false;
+        if (exitStatus != QProcess::NormalExit || exitCode != 0) {
+            const QString err = QString::fromUtf8(proc->readAllStandardError()).trimmed();
+            m_loginAppearanceError = err.isEmpty()
+                ? tr("Failed to update login screen wallpaper and dynamic colors (authorization cancelled or denied).")
+                : err;
+        } else {
+            m_loginAppearanceStatus = resetToDefault
+                ? tr("Login screen wallpaper reset to system default.")
+                : tr("Login screen wallpaper and dynamic colors updated.");
+        }
+        proc->deleteLater();
+        readLoginWallpaperState();
+        Q_EMIT changed();
+    });
+    proc->start(pkexec, {
+        QStringLiteral("/bin/sh"),
+        QStringLiteral("-c"),
+        script,
+        QStringLiteral("meo-login-sync"),
+        wallpaperPath,
+        kdeglobals,
+        resetToDefault ? QStringLiteral("1") : QStringLiteral("0"),
+    });
 }
