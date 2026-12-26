@@ -92,7 +92,20 @@ void LoginAuthBackend::readLoginWallpaperState()
     const QString desktopRc = QStandardPaths::locate(
         QStandardPaths::GenericConfigLocation,
         QStringLiteral("plasma-org.kde.plasma.desktop-appletsrc"));
-    m_desktopWallpaper = desktopRc.isEmpty() ? QString() : extractWallpaperImage(desktopRc);
+    QString desktopWall = desktopRc.isEmpty() ? QString() : extractWallpaperImage(desktopRc);
+    if (!desktopWall.isEmpty() && !QFileInfo::exists(desktopWall)) {
+        const QString pkgPath = QStringLiteral("/usr/share/wallpapers/") + desktopWall;
+        if (QFileInfo::exists(pkgPath)) {
+            desktopWall = pkgPath;
+        }
+    }
+    if (desktopWall.isEmpty() || !QFileInfo::exists(desktopWall)) {
+        const QString meoDefault = QStringLiteral("/usr/share/wallpapers/MeoArch/meoarch_default.jpg");
+        if (QFileInfo::exists(meoDefault)) {
+            desktopWall = meoDefault;
+        }
+    }
+    m_desktopWallpaper = desktopWall;
 }
 
 void LoginAuthBackend::readFaillockState()
